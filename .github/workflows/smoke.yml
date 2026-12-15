@@ -14,12 +14,6 @@ name: Probar tiempo real
 
 on:
   workflow_dispatch:
-    inputs:
-      prueba:
-        description: 'Que ejecutar'
-        type: choice
-        default: humo
-        options: [humo, diagnostico, alta]
 
 concurrency:
   group: smoke
@@ -57,11 +51,4 @@ jobs:
           # Va en la variable URL_APP (Settings > Secrets and variables >
           # Actions > Variables). Sin ella, la prueba se niega a correr.
           URL_APP: ${{ vars.URL_APP }}
-          # Solo la prueba 'alta' la usa, para ejercitar el camino real.
-          SETUP_KEY: ${{ secrets.SETUP_KEY }}
-        run: |
-          case "${{ inputs.prueba }}" in
-            diagnostico) node scripts/diagnostico.mjs ;;
-            alta)        node scripts/prueba-alta.mjs ;;
-            *)           node scripts/smoke-realtime.mjs ;;
-          esac
+        run: node scripts/smoke-realtime.mjs
