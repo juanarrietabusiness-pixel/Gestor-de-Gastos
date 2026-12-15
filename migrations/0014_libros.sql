@@ -129,6 +129,7 @@ CREATE TABLE pago (
   quincena       INTEGER NOT NULL DEFAULT 0,   -- 0 = mensual, 1 = el 15, 2 = el 30
   fecha          TEXT NOT NULL,                -- YYYY-MM-DD en que vence
   monto          INTEGER NOT NULL,
+  monto_plan     INTEGER NOT NULL,             -- el del pago fijo; vuelve a este al deshacer
   estado         TEXT NOT NULL DEFAULT 'pendiente',   -- pendiente | pagado | omitido
   movimiento_id  TEXT REFERENCES movimiento(id) ON DELETE SET NULL,
   marcado_por    TEXT REFERENCES member(id) ON DELETE SET NULL,

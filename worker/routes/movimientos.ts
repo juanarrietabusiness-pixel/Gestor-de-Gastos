@@ -192,7 +192,7 @@ export async function borrar(_req: Request, env: Env, sesion: Sesion, id: string
   await env.DB.batch([
     // Si era el pago de un pago fijo, vuelve a quedar pendiente.
     env.DB.prepare(
-      `UPDATE pago SET estado = 'pendiente', movimiento_id = NULL, marcado_por = NULL, marcado_en = NULL
+      `UPDATE pago SET estado = 'pendiente', monto = monto_plan, movimiento_id = NULL, marcado_por = NULL, marcado_en = NULL
         WHERE movimiento_id = ?1`,
     ).bind(id),
     env.DB.prepare('DELETE FROM movimiento WHERE id = ?1').bind(id),

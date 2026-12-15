@@ -73,8 +73,9 @@ export async function asegurarPagos(env: Env, householdId: string, periodo: stri
     for (const p of pagosDelPeriodo(regla(r, monto), periodo)) {
       if (ya.has(`${r.id}:${p.quincena}`)) continue;
       nuevos.push(env.DB.prepare(
-        `INSERT OR IGNORE INTO pago (id, household_id, recurrente_id, libro_id, periodo, quincena, fecha, monto, estado)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'pendiente')`,
+        `INSERT OR IGNORE INTO pago (id, household_id, recurrente_id, libro_id, periodo, quincena, fecha, monto, monto_plan,
+                                     estado)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, 'pendiente')`,
       ).bind(nuevoId(), householdId, r.id, r.libro_id, periodo, p.quincena, p.fecha, p.monto));
     }
   }

@@ -242,7 +242,9 @@ export async function deshacer(_req: Request, env: Env, sesion: Sesion, id: stri
   }
   sentencias.push(
     env.DB.prepare(
-      `UPDATE pago SET estado = 'pendiente', movimiento_id = NULL, marcado_por = NULL, marcado_en = NULL WHERE id = ?1`,
+      `UPDATE pago SET estado = 'pendiente', monto = monto_plan, movimiento_id = NULL, marcado_por = NULL,
+                       marcado_en = NULL
+        WHERE id = ?1`,
     ).bind(id),
     anotar(env, ctx, 'pago.deshacer', `Volvió a dejar pendiente ${pago.nombre}`, pago.libroId),
   );

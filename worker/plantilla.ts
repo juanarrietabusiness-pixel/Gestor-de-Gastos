@@ -276,7 +276,12 @@ export function sentenciasPlantilla(env: Env, householdId: string, t = Date.now(
 export async function asegurarPlantilla(env: Env, householdId: string): Promise<boolean> {
   const hay = await env.DB.prepare('SELECT 1 FROM libro WHERE household_id = ?1 LIMIT 1').bind(householdId).first();
   if (hay) return false;
-  await env.DB.batch(sentenciasPlantilla(env, householdId));
+  // Si ya había una pareja en el hogar, ve los libros de siempre (Baby Caleb y Hogar).
+  const permisos = LIBROS_MIEMBRO.map((slug) => env.DB.prepare(
+    `INSERT OR IGNORE INTO permiso (member_id, libro_id)
+     SELECT id, ?2 FROM member WHERE household_id = ?1 AND rol = 'miembro'`,
+  ).bind(householdId, idLibro(householdId, slug)));
+  await env.DB.batch([...sentenciasPlantilla(env, householdId), ...permisos]);
   return true;
 }
 
