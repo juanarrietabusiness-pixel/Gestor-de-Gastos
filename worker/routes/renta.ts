@@ -93,6 +93,7 @@ export async function datosRenta(env: Env, ctx: Contexto, libroId: string, anio:
     totalNoDeducibles: suma(gastos) - suma(deducibles),
     gastosSinDetalle: delExcel.reduce((s, e) => s + e.gastos, 0),
     deduciblesSinRecibo: deducibles.filter((m) => !m.recibo_id).length,
+    cantidadDeducibles: deducibles.length,
     porCategoria: [...porCategoria.values()].sort((a, b) => b.total - a.total),
     meses,
     mesesDelExcel: delExcel.map((e) => e.periodo),
@@ -141,7 +142,7 @@ export async function excel(req: Request, env: Env, sesion: Sesion): Promise<Res
         ...(d.gastosSinDetalle ? [['Gastos de meses sin detalle (Excel)', usd(d.gastosSinDetalle)] as Celda[]] : []),
         ['Total ingresos menos deducibles', usd(resultado)],
         [null, null],
-        ['Gastos deducibles sin recibo', d.deduciblesSinRecibo],
+        ['Gastos deducibles sin foto del recibo', `${d.deduciblesSinRecibo} de ${d.cantidadDeducibles}`],
         ...(d.mesesDelExcel.length
           ? [[`Meses cargados del Excel, sin detalle: ${d.mesesDelExcel.map((p) => nombreMes(p, false)).join(', ')}`, null] as Celda[]]
           : []),
@@ -184,7 +185,7 @@ export async function excel(req: Request, env: Env, sesion: Sesion): Promise<Res
       anchos: [12, 26, 18, 13, 14, 34, 9],
       dinero: [3],
       filas: [
-        ['Fecha', 'Categoría', 'Proveedor', 'Monto', 'Método', 'Nota', 'Recibo'],
+        ['Fecha', 'Categoría', 'Cliente o producto', 'Monto', 'Método', 'Nota', 'Recibo'],
         ...d.movimientos.filter((m) => m.tipo === 'gasto' && m.deducible === 1).map((m) => filaMov(m, true)),
       ],
     },
@@ -193,7 +194,7 @@ export async function excel(req: Request, env: Env, sesion: Sesion): Promise<Res
       anchos: [12, 26, 18, 13, 14, 34, 9],
       dinero: [3],
       filas: [
-        ['Fecha', 'Categoría', 'Proveedor', 'Monto', 'Método', 'Nota', 'Recibo'],
+        ['Fecha', 'Categoría', 'Cliente o producto', 'Monto', 'Método', 'Nota', 'Recibo'],
         ...d.movimientos.filter((m) => m.tipo === 'gasto').map((m) => filaMov(m, true)),
       ],
     },
