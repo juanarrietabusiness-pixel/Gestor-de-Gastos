@@ -231,7 +231,9 @@ function VistaMes({ alIr, cierreAbierto, alCerrarCierre }: {
         <Seccion titulo="Cierre del mes">
           <Tarjeta className="py-1.5 px-4">
             <div className="divide-y divide-[var(--borde)]">
-              {delLibro(d.cierres).map((c) => (
+              {delLibro(d.cierres)
+                .sort((a, b) => (libro(a.libroId)?.orden ?? 0) - (libro(b.libroId)?.orden ?? 0))
+                .map((c) => (
                 <div key={c.libroId} className="py-2.5">
                   <div className="flex items-center gap-2">
                     <PuntoLibro libro={libro(c.libroId)} size={9} />
@@ -299,10 +301,8 @@ function HojaCierre({ abierta, d, alCerrar }: { abierta: boolean; d: DatosMes; a
 
   if (abierta && para !== d.periodo) {
     setPara(d.periodo);
-    setSaldos(Object.fromEntries(libros.map((l) => {
-      const f = d.filas.find((x) => x.libroId === l.id);
-      return [l.id, f?.capital != null ? montoPlano(f.capital) : ''];
-    })));
+    // Vacío a propósito: el saldo tiene que salir del banco, no del cálculo.
+    setSaldos({});
   }
 
   const valores = useMemo(
@@ -359,12 +359,26 @@ function HojaCierre({ abierta, d, alCerrar }: { abierta: boolean; d: DatosMes; a
                 Entró {dinero(f?.ingresos ?? 0)} · salió {dinero(f?.gastos ?? 0)}
               </p>
               <Campo
-                etiqueta="Saldo en el banco"
+                etiqueta="Saldo en el banco hoy"
                 inputMode="decimal"
-                placeholder="0.00"
+                placeholder="Lo que dice el banco"
                 value={saldos[l.id] ?? ''}
                 onChange={(e) => setSaldos((s) => ({ ...s, [l.id]: e.target.value }))}
               />
+              {f?.capital != null && (
+                <p className="t-nota txt-3 mt-1.5 flex items-center gap-2">
+                  Según la app serían {dinero(f.capital)}
+                  {(saldos[l.id] ?? '') === '' && (
+                    <button
+                      type="button"
+                      onClick={() => setSaldos((s) => ({ ...s, [l.id]: montoPlano(f.capital!) }))}
+                      className="font-semibold text-marca-600 dark:text-marca-500 min-h-8"
+                    >
+                      usar
+                    </button>
+                  )}
+                </p>
+              )}
               {(diezmo > 0 || generosidad > 0) && (
                 <p className="t-nota txt-2 mt-2">
                   {diezmo > 0 && <>Diezmo ({l.diezmoBp / 100} % {l.diezmoBase === 'capital' ? 'del banco' : 'de lo que entró'}): <strong className="txt">{dinero(diezmo)}</strong></>}

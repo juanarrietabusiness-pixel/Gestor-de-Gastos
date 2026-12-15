@@ -299,16 +299,24 @@ export async function cerrarMes(
     const capital = capitales[l.id];
     if (capital === undefined) throw new ErrorHttp(400, `Falta el saldo del banco de ${l.nombre}`);
     const { diezmo, generosidad } = calcularCierre(l, f.ingresos, capital);
+    // Un mes que vino del Excel sigue siendo del Excel aunque se reabra y se cierre:
+    // así reabrirlo otra vez no borra su fila del RESUMEN.
+    const delExcel = resumen.cierres.some((x) => x.libroId === l.id && x.origen === 'importado');
     const c: Cierre = {
-      libroId: l.id, periodo: per, ingresos: f.ingresos, gastos: f.gastos, capital, diezmo, generosidad, origen: 'app',
+      libroId: l.id, periodo: per, ingresos: f.ingresos, gastos: f.gastos, capital, diezmo, generosidad,
+      origen: delExcel ? 'importado' : 'app',
     };
     cierres.push(c);
     sentencias.push(env.DB.prepare(
-      `INSERT OR REPLACE INTO cierre (id, household_id, libro_id, periodo, ingresos, gastos, capital, diezmo,
-                                      generosidad, origen, cerrado_por, cerrado_en)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'app', ?10, ?11)`,
+      `INSERT INTO cierre (id, household_id, libro_id, periodo, ingresos, gastos, capital, diezmo,
+                           generosidad, origen, cerrado_por, cerrado_en)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+       ON CONFLICT (libro_id, periodo) DO UPDATE SET
+         ingresos = excluded.ingresos, gastos = excluded.gastos, capital = excluded.capital,
+         diezmo = excluded.diezmo, generosidad = excluded.generosidad, origen = excluded.origen,
+         cerrado_por = excluded.cerrado_por, cerrado_en = excluded.cerrado_en`,
     ).bind(`${l.id}:cierre:${per}`, ctx.householdId, l.id, per, f.ingresos, f.gastos, capital, diezmo, generosidad,
-           ctx.memberId, t));
+           c.origen, ctx.memberId, t));
   }
 
   sentencias.push(
