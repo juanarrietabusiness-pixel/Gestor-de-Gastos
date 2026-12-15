@@ -188,7 +188,7 @@ export function Consejero() {
       {mensajes.length === 0 ? (
         <Tarjeta className="space-y-2.5">
           <p className="t-fila txt-2 leading-relaxed mb-3">
-            Preguntale lo que le preguntarías a alguien que tiene tus cuentas
+            Pregúntale lo que le preguntarías a alguien que tiene tus cuentas
             delante.
           </p>
           {SUGERENCIAS.map((s) => (

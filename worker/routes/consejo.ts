@@ -31,7 +31,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import type { Sesion } from '../auth.ts';
 import type { Env } from '../env.ts';
 import { cuerpo, error, json } from '../http.ts';
-import { contexto, type Contexto } from '../acceso.ts';
+import { contexto, enLibros, type Contexto } from '../acceso.ts';
 import { hoyPanama, moverMes, periodoDe } from '../../shared/quincena.ts';
 import { aCategoria, type Fila } from '../filas.ts';
 import { buscarMovimientos as buscar } from './movimientos.ts';
@@ -133,9 +133,12 @@ const HERRAMIENTA: Anthropic.Tool = {
 
 /** Ejecuta la herramienta contra la base. Devuelve texto compacto. */
 async function buscarMovimientos(env: Env, ctx: Contexto, args: Record<string, unknown>): Promise<string> {
+  // Solo los libros que ve quien pregunta: si no, la esposa podría enterarse
+  // por la herramienta de que existe un libro que no le toca.
+  const enL = enLibros(ctx, 1);
   const libros = await env.DB.prepare(
-    `SELECT id, nombre FROM libro WHERE household_id = ?1`,
-  ).bind(ctx.householdId).all<{ id: string; nombre: string }>();
+    `SELECT id, nombre FROM libro WHERE id IN ${enL.sql} ORDER BY orden`,
+  ).bind(...enL.valores).all<{ id: string; nombre: string }>();
   const pedido = typeof args.libro === 'string' ? args.libro.toLowerCase().trim() : null;
   const libro = pedido ? libros.results.find((l) => l.nombre.toLowerCase() === pedido) : undefined;
   if (pedido && !libro) {
@@ -286,8 +289,8 @@ export async function preguntar(
          */
         if (respuesta.stop_reason === 'refusal') {
           await escritor.write(codificar.encode(
-            'No puedo responder eso. Preguntalo de otra forma, o preguntame '
-            + 'algo sobre los numeros de este hogar.',
+            'No puedo responder eso. Pregúntalo de otra forma, o pregúntame '
+            + 'algo sobre los números de estos libros.',
           ));
           break;
         }
@@ -296,7 +299,7 @@ export async function preguntar(
         // respuesta larguisima; decirlo es mejor que cortarla en seco.
         if (respuesta.stop_reason === 'max_tokens') {
           await escritor.write(codificar.encode(
-            '\n\n(La respuesta quedo cortada por lo larga. Pregunta por una '
+            '\n\n(La respuesta quedó cortada por lo larga. Pregunta por una '
             + 'parte y te la desarrollo.)',
           ));
           break;
