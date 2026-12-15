@@ -7,7 +7,7 @@
  */
 
 import type { Env } from './env.ts';
-import type { LiveEvent } from '../shared/types.ts';
+import type { LiveEvent } from '../shared/tipos.ts';
 
 export const json = (data: unknown, init: ResponseInit = {}): Response =>
   new Response(JSON.stringify(data), {
@@ -19,6 +19,20 @@ export const error = (mensaje: string, status = 400): Response =>
   json({ error: mensaje }, { status });
 
 export class ErrorValidacion extends Error {}
+
+/** Un error con su codigo HTTP: 403 sin permiso, 404 no existe, 409 conflicto. */
+export class ErrorHttp extends Error {
+  constructor(public status: number, mensaje: string) {
+    super(mensaje);
+  }
+}
+
+/** Fecha 'YYYY-MM-DD' valida. */
+export function fecha(v: unknown, campo = 'fecha'): string {
+  const s = texto(v, campo, { max: 10, min: 10 });
+  if (!/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(s)) falla(`${campo} debe tener formato YYYY-MM-DD`);
+  return s;
+}
 
 // Declaracion de funcion, no arrow: TypeScript solo propaga el `never` (y por
 // lo tanto estrecha el tipo despues de llamarla) si el nombre esta declarado
@@ -71,6 +85,16 @@ export function unoDe<T extends string | number>(v: unknown, validos: readonly T
 export function idOpcional(v: unknown, campo: string): string | null {
   if (v === null || v === undefined || v === '') return null;
   return texto(v, campo, { max: 64, min: 1 });
+}
+
+/** Referencia a otra fila (los ids de la plantilla son largos: hogar:libro:c:nombre). */
+export function ref(v: unknown, campo: string): string {
+  return texto(v, campo, { max: 200, min: 1 });
+}
+
+export function refOpcional(v: unknown, campo: string): string | null {
+  if (v === null || v === undefined || v === '') return null;
+  return ref(v, campo);
 }
 
 /** Color hexadecimal, para no guardar cualquier cosa que despues rompa el CSS. */

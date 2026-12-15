@@ -1,0 +1,91 @@
+/** De filas de D1 (snake_case) a los tipos de la app (camelCase). */
+
+import type {
+  Categoria, Cierre, Fuente, Libro, Movimiento, Recurrente,
+} from '../shared/tipos.ts';
+
+export type Fila = Record<string, unknown>;
+
+const s = (v: unknown): string => String(v ?? '');
+const sN = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
+const n = (v: unknown): number => Number(v ?? 0);
+const b = (v: unknown): boolean => Number(v ?? 0) === 1;
+
+export const aLibro = (f: Fila): Libro => ({
+  id: s(f.id),
+  nombre: s(f.nombre),
+  tipo: s(f.tipo) === 'hogar' ? 'hogar' : 'negocio',
+  color: s(f.color),
+  icono: s(f.icono),
+  diezmoBase: (sN(f.diezmo_base) as Libro['diezmoBase']) ?? null,
+  diezmoBp: n(f.diezmo_bp),
+  generosidadBp: n(f.generosidad_bp),
+  orden: n(f.orden),
+  archivado: b(f.archivado),
+});
+
+export const aCategoria = (f: Fila): Categoria => ({
+  id: s(f.id),
+  libroId: s(f.libro_id),
+  nombre: s(f.nombre),
+  tipo: s(f.tipo) === 'ingreso' ? 'ingreso' : 'gasto',
+  grupo: s(f.grupo),
+  deducible: b(f.deducible),
+  icono: s(f.icono),
+  orden: n(f.orden),
+  archivado: b(f.archivado),
+});
+
+export const aFuente = (f: Fila): Fuente => ({
+  id: s(f.id),
+  libroId: s(f.libro_id),
+  nombre: s(f.nombre),
+  tipo: s(f.tipo) as Fuente['tipo'],
+  orden: n(f.orden),
+  archivado: b(f.archivado),
+});
+
+export const aMovimiento = (f: Fila): Movimiento => ({
+  id: s(f.id),
+  libroId: s(f.libro_id),
+  tipo: s(f.tipo) === 'ingreso' ? 'ingreso' : 'gasto',
+  monto: n(f.monto),
+  fecha: s(f.fecha),
+  categoriaId: sN(f.categoria_id),
+  fuenteId: sN(f.fuente_id),
+  metodo: sN(f.metodo) as Movimiento['metodo'],
+  nota: sN(f.nota),
+  reciboId: sN(f.recibo_id),
+  pagoId: sN(f.pago_id),
+  creadoPor: sN(f.creado_por),
+  creadoEn: n(f.creado_en),
+});
+
+export const aRecurrente = (f: Fila): Recurrente => ({
+  id: s(f.id),
+  libroId: s(f.libro_id),
+  tipo: s(f.tipo) === 'ingreso' ? 'ingreso' : 'gasto',
+  nombre: s(f.nombre),
+  monto: n(f.monto),
+  frecuencia: s(f.frecuencia) as Recurrente['frecuencia'],
+  dia: n(f.dia),
+  mes: f.mes === null || f.mes === undefined ? null : n(f.mes),
+  categoriaId: sN(f.categoria_id),
+  fuenteId: sN(f.fuente_id),
+  desde: s(f.desde),
+  hasta: sN(f.hasta),
+  activo: b(f.activo),
+  formula: sN(f.formula) === 'diezmo' ? 'diezmo' : null,
+  nota: sN(f.nota),
+});
+
+export const aCierre = (f: Fila): Cierre => ({
+  libroId: s(f.libro_id),
+  periodo: s(f.periodo),
+  ingresos: n(f.ingresos),
+  gastos: n(f.gastos),
+  capital: n(f.capital),
+  diezmo: n(f.diezmo),
+  generosidad: n(f.generosidad),
+  origen: s(f.origen) === 'importado' ? 'importado' : 'app',
+});

@@ -13,7 +13,7 @@
  *    reconecta y se vuelve a sincronizar.
  */
 
-import type { LiveEvent } from '@shared/types';
+import type { LiveEvent } from '@shared/tipos';
 
 type Escucha = (evento: LiveEvent) => void;
 type CambioEstado = (estado: EstadoLive) => void;

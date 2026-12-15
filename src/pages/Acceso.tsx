@@ -4,12 +4,12 @@
  */
 
 import { useState } from 'react';
-import { useStore } from '../store/store.tsx';
+import { useApp } from '../store/app.tsx';
 import { Boton, Campo, Icono } from '../components/ui/base.tsx';
 import { MIN_PASSWORD } from '@shared/kdf';
 
 export function Acceso() {
-  const { instalado } = useStore();
+  const { instalado } = useApp();
   return instalado ? <Ingreso /> : <Instalacion />;
 }
 
@@ -33,7 +33,7 @@ function Marco({ titulo, subtitulo, children }: {
 }
 
 function Ingreso() {
-  const { entrar } = useStore();
+  const { entrar } = useApp();
   const [email, setEmail] = useState('');
   const [pass, setPass] = useState('');
   const [cargando, setCargando] = useState(false);
@@ -88,7 +88,7 @@ function Ingreso() {
 }
 
 function Instalacion() {
-  const { instalar } = useStore();
+  const { instalar } = useApp();
   const [setupKey, setSetupKey] = useState('');
   const [nombre, setNombre] = useState('');
   const [email, setEmail] = useState('');
@@ -104,7 +104,7 @@ function Instalacion() {
     try {
       await instalar({
         setupKey, email, password: pass, displayName: nombre,
-        householdName: hogar, currency: 'USD',
+        householdName: hogar,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo instalar');
@@ -115,7 +115,7 @@ function Instalacion() {
   return (
     <Marco
       titulo="Primera vez"
-      subtitulo="Crea tu hogar. Después sumas a tu pareja desde Ajustes."
+      subtitulo="Crea tu hogar. Después sumas a tu pareja desde Más → Personas."
     >
       <form onSubmit={enviar} className="space-y-3">
         <Campo

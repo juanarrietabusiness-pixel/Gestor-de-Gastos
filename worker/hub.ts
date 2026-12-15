@@ -13,7 +13,7 @@
  * tener la app "escuchando" todo el dia es practicamente cero.
  */
 
-import type { LiveEvent } from '../shared/types.ts';
+import type { LiveEvent } from '../shared/tipos.ts';
 
 interface DatosSocket {
   memberId: string;

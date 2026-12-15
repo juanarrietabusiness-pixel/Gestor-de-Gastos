@@ -1,0 +1,265 @@
+/**
+ * Libros, categorías, clientes/productos, personas y permisos.
+ *
+ * GET /api/base es lo primero que pide la app: quién soy, con qué libros
+ * trabajo y sus categorías. Si el hogar todavía no tiene libros, carga la
+ * plantilla del Excel.
+ */
+
+import type { Sesion } from '../auth.ts';
+import type { Env } from '../env.ts';
+import type { Base, Persona } from '../../shared/tipos.ts';
+import { GRUPO_INGRESO, GRUPOS_GASTO } from '../../shared/tipos.ts';
+import { anotar, avisar, contexto, enLibros, exigirDueno, exigirLibro } from '../acceso.ts';
+import { aCategoria, aFuente, aLibro, type Fila } from '../filas.ts';
+import {
+  ErrorHttp, booleano, color, cuerpo, entero, json, nuevoId, ref, texto, unoDe,
+} from '../http.ts';
+import { asegurarPlantilla } from '../plantilla.ts';
+
+export async function base(_req: Request, env: Env, sesion: Sesion): Promise<Response> {
+  await asegurarPlantilla(env, sesion.householdId);
+  const ctx = await contexto(env, sesion);
+  const enL = enLibros(ctx, 1);
+
+  const [hogar, miembros, permisos, libros, categorias, fuentes] = await env.DB.batch([
+    env.DB.prepare('SELECT id, name, currency FROM household WHERE id = ?1').bind(sesion.householdId),
+    env.DB.prepare(
+      'SELECT id, display_name, email, color, rol FROM member WHERE household_id = ?1 ORDER BY created_at',
+    ).bind(sesion.householdId),
+    env.DB.prepare(
+      `SELECT p.member_id, p.libro_id FROM permiso p JOIN member m ON m.id = p.member_id
+        WHERE m.household_id = ?1`,
+    ).bind(sesion.householdId),
+    env.DB.prepare(`SELECT * FROM libro WHERE id IN ${enL.sql} ORDER BY orden, creado_en`).bind(...enL.valores),
+    env.DB.prepare(`SELECT * FROM categoria WHERE libro_id IN ${enL.sql} ORDER BY orden, nombre`).bind(...enL.valores),
+    env.DB.prepare(`SELECT * FROM fuente WHERE libro_id IN ${enL.sql} ORDER BY orden, nombre`).bind(...enL.valores),
+  ]);
+
+  const todosLosLibros = (libros.results as Fila[]).map(aLibro);
+  const permisoDe = new Map<string, string[]>();
+  for (const p of permisos.results as Fila[]) {
+    const lista = permisoDe.get(String(p.member_id)) ?? [];
+    lista.push(String(p.libro_id));
+    permisoDe.set(String(p.member_id), lista);
+  }
+
+  const personas: Persona[] = (miembros.results as Fila[]).map((m) => {
+    const rol = m.rol === 'dueno' ? 'dueno' : 'miembro';
+    return {
+      id: String(m.id),
+      nombre: String(m.display_name),
+      // El email de la otra persona solo lo ve el dueño.
+      email: ctx.rol === 'dueno' || m.id === ctx.memberId ? String(m.email) : '',
+      color: String(m.color),
+      rol,
+      libros: rol === 'dueno' ? ctx.rol === 'dueno' ? ctx.libros : [] : permisoDe.get(String(m.id)) ?? [],
+    };
+  });
+
+  const h = (hogar.results as Fila[])[0] ?? {};
+  const salida: Base = {
+    yo: personas.find((p) => p.id === ctx.memberId) ?? {
+      id: ctx.memberId, nombre: ctx.displayName, email: ctx.email, color: ctx.color, rol: ctx.rol, libros: ctx.libros,
+    },
+    hogar: { id: String(h.id ?? ''), nombre: String(h.name ?? ''), moneda: String(h.currency ?? 'USD') },
+    personas,
+    libros: todosLosLibros,
+    categorias: (categorias.results as Fila[]).map(aCategoria),
+    fuentes: (fuentes.results as Fila[]).map(aFuente),
+  };
+  return json(salida);
+}
+
+// --- libros (solo el dueño) ----------------------------------------------
+
+function datosLibro(body: Record<string, unknown>) {
+  return {
+    nombre: texto(body.nombre, 'nombre', { max: 40, min: 1 }),
+    tipo: unoDe(body.tipo ?? 'negocio', ['negocio', 'hogar'] as const, 'tipo'),
+    color: color(body.color, '#10b981'),
+    icono: texto(body.icono ?? 'briefcase', 'icono', { max: 40, min: 1 }),
+    diezmoBase: body.diezmoBase === null || body.diezmoBase === undefined || body.diezmoBase === ''
+      ? null : unoDe(body.diezmoBase, ['ingresos', 'capital'] as const, 'diezmoBase'),
+    diezmoBp: entero(body.diezmoBp ?? 1200, 'diezmoBp', { min: 0, max: 10_000 }),
+    generosidadBp: entero(body.generosidadBp ?? 0, 'generosidadBp', { min: 0, max: 10_000 }),
+  };
+}
+
+export async function crearLibro(req: Request, env: Env, sesion: Sesion): Promise<Response> {
+  const ctx = await contexto(env, sesion);
+  exigirDueno(ctx, 'Crear libros');
+  const d = datosLibro(await cuerpo(req));
+  const id = nuevoId();
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO libro (id, household_id, nombre, tipo, color, icono, diezmo_base, diezmo_bp, generosidad_bp,
+                          orden, archivado, creado_en)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
+               (SELECT COALESCE(MAX(orden), -1) + 1 FROM libro WHERE household_id = ?2), 0, ?10)`,
+    ).bind(id, ctx.householdId, d.nombre, d.tipo, d.color, d.icono, d.diezmoBase, d.diezmoBp, d.generosidadBp, Date.now()),
+    // Cada libro nace con una categoría de ingreso y una de gasto, para poder registrar ya.
+    env.DB.prepare(
+      `INSERT INTO categoria (id, libro_id, nombre, tipo, grupo, deducible, icono, orden, archivado, creado_en)
+       VALUES (?1, ?2, 'Ingresos', 'ingreso', 'Ingresos', 0, 'coins', 0, 0, ?3)`,
+    ).bind(nuevoId(), id, Date.now()),
+    env.DB.prepare(
+      `INSERT INTO categoria (id, libro_id, nombre, tipo, grupo, deducible, icono, orden, archivado, creado_en)
+       VALUES (?1, ?2, 'Varios', 'gasto', 'Gastos variables', 0, 'circle-ellipsis', 1, 0, ?3)`,
+    ).bind(nuevoId(), id, Date.now()),
+    anotar(env, ctx, 'libro.crear', `Creó el libro ${d.nombre}`, id),
+  ]);
+  await avisar(env, ctx, 'base');
+  return json({ id });
+}
+
+export async function editarLibro(req: Request, env: Env, sesion: Sesion, id: string): Promise<Response> {
+  const ctx = await contexto(env, sesion);
+  exigirDueno(ctx, 'Cambiar libros');
+  exigirLibro(ctx, id);
+  const body = await cuerpo(req);
+  const d = datosLibro(body);
+  const archivado = booleano(body.archivado) ? 1 : 0;
+  await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE libro SET nombre = ?1, tipo = ?2, color = ?3, icono = ?4, diezmo_base = ?5, diezmo_bp = ?6,
+                        generosidad_bp = ?7, archivado = ?8
+        WHERE id = ?9 AND household_id = ?10`,
+    ).bind(d.nombre, d.tipo, d.color, d.icono, d.diezmoBase, d.diezmoBp, d.generosidadBp, archivado, id, ctx.householdId),
+    anotar(env, ctx, 'libro.cambiar', `Cambió el libro ${d.nombre}${archivado ? ' (archivado)' : ''}`, id),
+  ]);
+  await avisar(env, ctx, 'base');
+  return json({ ok: true });
+}
+
+// --- categorías ------------------------------------------------------------
+
+const GRUPOS = [...GRUPOS_GASTO, GRUPO_INGRESO] as const;
+
+export async function crearCategoria(req: Request, env: Env, sesion: Sesion): Promise<Response> {
+  const ctx = await contexto(env, sesion);
+  const body = await cuerpo(req);
+  const libroId = ref(body.libroId, 'libroId');
+  exigirLibro(ctx, libroId);
+  const tipo = unoDe(body.tipo ?? 'gasto', ['gasto', 'ingreso'] as const, 'tipo');
+  const nombre = texto(body.nombre, 'nombre', { max: 60, min: 1 });
+  const grupo = tipo === 'ingreso' ? GRUPO_INGRESO : unoDe(body.grupo ?? 'Otros gastos', GRUPOS, 'grupo');
+  const deducible = ctx.rol === 'dueno' && booleano(body.deducible) ? 1 : 0;
+  const icono = texto(body.icono ?? 'tag', 'icono', { max: 40, min: 1 });
+  const id = nuevoId();
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO categoria (id, libro_id, nombre, tipo, grupo, deducible, icono, orden, archivado, creado_en)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, (SELECT COALESCE(MAX(orden), -1) + 1 FROM categoria WHERE libro_id = ?2), 0, ?8)`,
+    ).bind(id, libroId, nombre, tipo, grupo, deducible, icono, Date.now()),
+    anotar(env, ctx, 'categoria.crear', `Creó la categoría ${nombre}`, libroId),
+  ]);
+  await avisar(env, ctx, 'base');
+  return json({ id });
+}
+
+export async function editarCategoria(req: Request, env: Env, sesion: Sesion, id: string): Promise<Response> {
+  const ctx = await contexto(env, sesion);
+  const actual = await env.DB.prepare('SELECT * FROM categoria WHERE id = ?1').bind(id).first<Fila>();
+  if (!actual) throw new ErrorHttp(404, 'Esa categoría no existe');
+  const libroId = String(actual.libro_id);
+  exigirLibro(ctx, libroId);
+  const body = await cuerpo(req);
+  const tipo = String(actual.tipo);
+  const nombre = body.nombre === undefined ? String(actual.nombre) : texto(body.nombre, 'nombre', { max: 60, min: 1 });
+  const grupo = tipo === 'ingreso'
+    ? GRUPO_INGRESO
+    : body.grupo === undefined ? String(actual.grupo) : unoDe(body.grupo, GRUPOS, 'grupo');
+  // Qué es deducible lo decide el dueño (con su contador).
+  const deducible = body.deducible === undefined || ctx.rol !== 'dueno'
+    ? Number(actual.deducible) : booleano(body.deducible) ? 1 : 0;
+  const icono = body.icono === undefined ? String(actual.icono) : texto(body.icono, 'icono', { max: 40, min: 1 });
+  const archivado = body.archivado === undefined ? Number(actual.archivado) : booleano(body.archivado) ? 1 : 0;
+  await env.DB.batch([
+    env.DB.prepare(
+      'UPDATE categoria SET nombre = ?1, grupo = ?2, deducible = ?3, icono = ?4, archivado = ?5 WHERE id = ?6',
+    ).bind(nombre, grupo, deducible, icono, archivado, id),
+    anotar(env, ctx, 'categoria.cambiar', `Cambió la categoría ${nombre}`, libroId),
+  ]);
+  await avisar(env, ctx, 'base');
+  return json({ ok: true });
+}
+
+// --- clientes, productos y negocios ---------------------------------------
+
+export async function crearFuente(req: Request, env: Env, sesion: Sesion): Promise<Response> {
+  const ctx = await contexto(env, sesion);
+  const body = await cuerpo(req);
+  const libroId = ref(body.libroId, 'libroId');
+  exigirLibro(ctx, libroId);
+  const nombre = texto(body.nombre, 'nombre', { max: 60, min: 1 });
+  const tipo = unoDe(body.tipo ?? 'cliente', ['cliente', 'producto', 'negocio'] as const, 'tipo');
+  const id = nuevoId();
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO fuente (id, libro_id, nombre, tipo, orden, archivado, creado_en)
+       VALUES (?1, ?2, ?3, ?4, (SELECT COALESCE(MAX(orden), -1) + 1 FROM fuente WHERE libro_id = ?2), 0, ?5)`,
+    ).bind(id, libroId, nombre, tipo, Date.now()),
+    anotar(env, ctx, 'fuente.crear', `Agregó ${tipo} ${nombre}`, libroId),
+  ]);
+  await avisar(env, ctx, 'base');
+  return json({ id });
+}
+
+export async function editarFuente(req: Request, env: Env, sesion: Sesion, id: string): Promise<Response> {
+  const ctx = await contexto(env, sesion);
+  const actual = await env.DB.prepare('SELECT * FROM fuente WHERE id = ?1').bind(id).first<Fila>();
+  if (!actual) throw new ErrorHttp(404, 'No existe');
+  exigirLibro(ctx, String(actual.libro_id));
+  const body = await cuerpo(req);
+  const nombre = body.nombre === undefined ? String(actual.nombre) : texto(body.nombre, 'nombre', { max: 60, min: 1 });
+  const archivado = body.archivado === undefined ? Number(actual.archivado) : booleano(body.archivado) ? 1 : 0;
+  await env.DB.batch([
+    env.DB.prepare('UPDATE fuente SET nombre = ?1, archivado = ?2 WHERE id = ?3').bind(nombre, archivado, id),
+    anotar(env, ctx, 'fuente.cambiar', `Cambió ${nombre}`, String(actual.libro_id)),
+  ]);
+  await avisar(env, ctx, 'base');
+  return json({ ok: true });
+}
+
+// --- permisos y bitácora (solo el dueño) -----------------------------------
+
+export async function guardarPermisos(req: Request, env: Env, sesion: Sesion, memberId: string): Promise<Response> {
+  const ctx = await contexto(env, sesion);
+  exigirDueno(ctx, 'Dar permisos');
+  const persona = await env.DB.prepare('SELECT display_name, rol FROM member WHERE id = ?1 AND household_id = ?2')
+    .bind(memberId, ctx.householdId).first<{ display_name: string; rol: string }>();
+  if (!persona) throw new ErrorHttp(404, 'Esa persona no está en el hogar');
+  if (persona.rol === 'dueno') throw new ErrorHttp(400, 'El dueño ya ve todos los libros');
+
+  const body = await cuerpo(req);
+  if (!Array.isArray(body.libros)) throw new ErrorHttp(400, 'Faltan los libros');
+  const libros = (body.libros as unknown[]).map(String).filter((id) => ctx.libros.includes(id));
+
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM permiso WHERE member_id = ?1').bind(memberId),
+    ...libros.map((l) => env.DB.prepare('INSERT INTO permiso (member_id, libro_id) VALUES (?1, ?2)').bind(memberId, l)),
+    anotar(env, ctx, 'permisos', `Cambió los libros que ve ${persona.display_name} (${libros.length})`),
+  ]);
+  await avisar(env, ctx, 'base');
+  return json({ ok: true });
+}
+
+export async function bitacora(req: Request, env: Env, sesion: Sesion): Promise<Response> {
+  const ctx = await contexto(env, sesion);
+  exigirDueno(ctx, 'Ver la bitácora');
+  const antes = Number(new URL(req.url).searchParams.get('antes') ?? Number.MAX_SAFE_INTEGER);
+  const { results } = await env.DB.prepare(
+    `SELECT * FROM bitacora WHERE household_id = ?1 AND id < ?2 ORDER BY id DESC LIMIT 100`,
+  ).bind(ctx.householdId, antes).all<Fila>();
+  return json({
+    entradas: results.map((f) => ({
+      id: Number(f.id),
+      memberId: f.member_id ? String(f.member_id) : null,
+      accion: String(f.accion),
+      detalle: String(f.detalle),
+      libroId: f.libro_id ? String(f.libro_id) : null,
+      creadoEn: Number(f.creado_en),
+    })),
+  });
+}

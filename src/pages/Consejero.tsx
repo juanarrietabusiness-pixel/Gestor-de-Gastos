@@ -13,7 +13,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
-import { useStore } from '../store/store.tsx';
+import { useApp } from '../store/app.tsx';
 import { Icono, Tarjeta, Vacio } from '../components/ui/base.tsx';
 import { cn } from '../lib/utils.ts';
 
@@ -25,13 +25,13 @@ interface Mensaje {
 /** Preguntas para arrancar. Son las que se hacen mirando esta pantalla. */
 const SUGERENCIAS = [
   '¿Cómo venimos este mes?',
-  '¿Qué jarra está peor y qué hago?',
+  '¿Qué libro está peor y qué hago?',
+  '¿Baby Caleb está dando o lo estamos financiando?',
   '¿Ya podemos invertir algo o todavía no?',
-  '¿El negocio está dando o lo estamos financiando?',
 ];
 
 export function Consejero() {
-  const { avisar } = useStore();
+  const { avisar } = useApp();
   const [mensajes, setMensajes] = useState<Mensaje[]>([]);
   const [pregunta, setPregunta] = useState('');
   const [pensando, setPensando] = useState(false);
@@ -150,7 +150,7 @@ export function Consejero() {
         // Se saca el hueco vacio: dejarlo daria la impresion de una respuesta
         // que no llego nunca.
         setMensajes((prev) => prev.slice(0, -1));
-        avisar(e instanceof Error ? e.message : 'No se pudo preguntar');
+        avisar(e instanceof Error ? e.message : 'No se pudo preguntar', 'error');
       }
     } finally {
       cortarRef.current = null;
@@ -161,7 +161,6 @@ export function Consejero() {
   if (disponible === false) {
     return (
       <div className="space-y-4">
-        <h1 className="t-seccion font-semibold txt tracking-tight">Consejero</h1>
         <Tarjeta>
           <Vacio
             icono="sparkles"
@@ -181,8 +180,7 @@ export function Consejero() {
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="t-seccion font-semibold txt tracking-tight">Consejero</h1>
-        <p className="t-nota txt-3 mt-0.5">
+        <p className="t-nota txt-3">
           Ve todos tus números. La conversación no se guarda.
         </p>
       </div>

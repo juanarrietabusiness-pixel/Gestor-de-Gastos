@@ -1,271 +1,357 @@
 /**
- * GET /api/resumen — la app contada en un solo JSON.
+ * Inicio, resumen y cierre de mes.
  *
- * Existe para que una inteligencia artificial pueda auditar estas cuentas sin
- * leer el codigo. Sin esto, preguntarle "¿PanaClaw da o no da?" obliga a que
- * lea las migraciones para entender el esquema, el dominio para entender como
- * se calcula un saldo, y despues 44 movimientos crudos para sumarlos: miles de
- * tokens para una respuesta de una linea, y con riesgo de que sume mal.
- *
- * Aca vienen los numeros YA calculados con las mismas funciones que usa la
- * pantalla —asi no hay dos verdades— mas las reglas que hay que conocer para
- * interpretarlos. Los movimientos NO vienen: para eso esta /api/snapshot.
- *
- * Es de lectura y respeta la sesion, como todo lo demas: nadie ve los numeros
- * de este hogar sin estar adentro.
+ * Reglas de los números:
+ * - Ingresos y gastos de un mes salen de sus movimientos. Si el mes tiene un
+ *   cierre (o viene del Excel), mandan los números del cierre.
+ * - Ganancia = ingresos − gastos.
+ * - Capital en banco: el que se anotó al cerrar. Si el mes está abierto, se
+ *   estima con el último capital anotado más la ganancia desde entonces.
+ * - Plan: lo que dicen los pagos fijos del mes.
  */
 
-import { snapshot } from '../db.ts';
-import type { Env } from '../env.ts';
 import type { Sesion } from '../auth.ts';
-import { error, json } from '../http.ts';
+import type { Env } from '../env.ts';
+import type { Cierre, FilaResumen, Libro } from '../../shared/tipos.ts';
+import { hoyPanama, moverMes, periodoDe, porcentaje, rangoMes } from '../../shared/quincena.ts';
 import {
-  balancePorMes, calcularPatrimonio, entidadDe, entidadPorDefecto, estadoPresupuestos,
-  flujoDeJarras, gastadoEnEvento, indexarCategorias, jarrasDe, porCategoria, resumir,
-  sinAsignar,
-} from '../../shared/domain.ts';
-import { claveMes } from '../../shared/domain.ts';
-import { TxType } from '../../shared/types.ts';
+  anotar, avisar, contexto, dolares, enLibros, exigirDueno, mesCerrado, type Contexto,
+} from '../acceso.ts';
+import { aCierre, aLibro, aMovimiento, type Fila } from '../filas.ts';
+import { ErrorHttp, cuerpo, entero, json, periodo } from '../http.ts';
+import { asegurarPagos } from '../pagos.ts';
+import { pagosDe } from './recurrentes.ts';
 
-/** Los meses hacia atras que se resumen por defecto. */
-const MESES = 12;
+const clave = (libroId: string, per: string) => `${libroId}|${per}`;
 
-/** Que significa cada tabla, para no tener que leer las migraciones. */
-const TABLAS: Record<string, string> = {
-  household: 'El hogar. Uno solo. Guarda la moneda.',
-  member: 'Las personas. Solo dos, sin registro publico.',
-  entity: 'Las economias: la casa y cada negocio. kind es personal|negocio.',
-  account: 'Las cuentas. balance_minor NO se guarda: se calcula sumando movimientos y ajustes sobre initial_balance_minor.',
-  category: 'Las categorias. entity_id dice de que economia son, y el movimiento lo hereda.',
-  tx: 'Los movimientos. type: 1 transferencia, 2 ingreso, 3 gasto, 4 ajuste de saldo. entity_id en NULL significa "la de mi categoria".',
-  jar: 'Las jarras. fill_kind: porcentaje|fijo|resto. entity_id es duro: una jarra es de una sola economia.',
-  jar_imputacion: 'Lo que cada movimiento le hizo a cada jarra, calculado UNA vez al guardar y congelado. Cambiar un porcentaje no reescribe el pasado.',
-  jar_transfer: 'Mover plata entre jarras sin tocar ninguna cuenta.',
-  jar_aporte: 'Plata puesta a mano en una jarra, sin que venga de repartir un ingreso. Tambien suma al saldo de la jarra.',
-  budget: 'Dos cosas distintas en la misma tabla: con name en NULL es un tope mensual (category_id en NULL = tope global del mes); con name es un presupuesto de evento, que solo mide lo que se le carga y no aparta plata.',
-  recurring: 'Pagos habituales. frequency: semanal|quincenal|mensual|trimestral|semestral|anual. En trimestral y semestral month_of_year es el ANCLA del ciclo, no el unico mes: con 3 (marzo) una trimestral cae en marzo, junio, septiembre y diciembre. esperando_desde con fecha = se esperaba y todavia no lo confirmaron.',
-  account_adjustment: 'Correcciones manuales de saldo, con su rastro. No inventan ni borran movimientos.',
-  'category/account/entity.trashed_at': 'Si tiene fecha, esta en la papelera y no cuenta para nada de aca. Se restaura de un toque. Lo que no tiene historia se borra solo a los 30 dias; lo que si la tiene no se borra nunca. archived es lo que quedo de antes de unificar archivo y papelera: sigue contando su historia y solo deja de ofrecerse al cargar.',
-};
+interface Datos {
+  libros: Libro[];
+  /** ingresos/gastos por libro|mes, de movimientos */
+  movs: Map<string, { ingresos: number; gastos: number }>;
+  cierres: Map<string, Cierre>;
+  cerrados: Set<string>;
+  plan: Map<string, { ingresos: number; gastos: number }>;
+}
 
-const INVARIANTES = [
-  'Todos los montos son enteros en centavos: 55924 es $559.24. Nunca hay decimales ni float.',
-  'sumaDeCuentasActivas = sumaDeJarras + sinAsignar. Siempre, y por eso borrar un movimiento devuelve el saldo exacto.',
-  'El reparto de un ingreso suma EXACTAMENTE el monto del ingreso, al centavo (metodo del mayor resto, o la jarra de resto absorbiendo el redondeo).',
-  'Los porcentajes de las jarras suman 100% dentro de cada economia, no entre todas.',
-  'Un cobro de un negocio se reparte solo entre las jarras de ese negocio. Un ingreso sin economia cae en las de la primera, que es la casa.',
-  'Las transferencias entre cuentas propias y los ajustes de saldo no son ni ingreso ni gasto: no entran en ningun resultado.',
-  'El saldo de una jarra es repartos de ingresos + aportes a mano + traspasos recibidos - lo que se gasto de ella. En negativo significa que salio mas de lo que entro, no que este mal calculado.',
-  'Lo que esta en la papelera no aparece en ningun numero de aca. Lo archivado si: sigue sumando su historia, solo que no se ofrece al cargar.',
-  'Cada cuenta guarda su moneda, pero el patrimonio las suma sin convertir: hoy solo es correcto si todas las cuentas estan en la moneda del hogar.',
-];
+/** Junta todo lo necesario para armar filas entre dos meses (incluidos). */
+async function juntar(env: Env, ctx: Contexto, desdePer: string, hastaPer: string, conPlan: string[]): Promise<Datos> {
+  const enL = enLibros(ctx, 1);
+  const n = enL.valores.length;
+  const desde = `${desdePer}-01`;
+  const hasta = `${moverMes(hastaPer, 1)}-01`;
 
-/**
- * El resumen como objeto, para reusarlo sin pasar por HTTP.
- *
- * Lo usa la ruta de abajo y tambien el consejero (consejo.ts), que necesita
- * exactamente estos numeros como contexto. Que salga de un solo lugar es lo
- * que evita que la pantalla y la IA cuenten cosas distintas.
- */
-export async function resumenDelHogar(
-  env: Env, householdId: string, memberId: string,
-): Promise<Record<string, unknown> | null> {
-  const snap = await snapshot(env, householdId, memberId);
-  if (!snap) return null;
+  const [libros, movs, cierres, cerrados, plan] = await env.DB.batch([
+    env.DB.prepare(`SELECT * FROM libro WHERE id IN ${enL.sql} ORDER BY orden`).bind(...enL.valores),
+    env.DB.prepare(
+      `SELECT libro_id, substr(fecha, 1, 7) AS periodo, tipo, SUM(monto) AS total
+         FROM movimiento WHERE libro_id IN ${enL.sql} AND fecha >= ?${n + 1} AND fecha < ?${n + 2}
+        GROUP BY libro_id, periodo, tipo`,
+    ).bind(...enL.valores, desde, hasta),
+    // Todos los cierres hasta el último mes: hacen falta los anteriores para estimar el capital.
+    env.DB.prepare(
+      `SELECT * FROM cierre WHERE libro_id IN ${enL.sql} AND periodo <= ?${n + 1} ORDER BY periodo`,
+    ).bind(...enL.valores, hastaPer),
+    env.DB.prepare('SELECT periodo FROM mes_cerrado WHERE household_id = ?1').bind(ctx.householdId),
+    env.DB.prepare(
+      `SELECT p.libro_id, p.periodo, r.tipo, SUM(p.monto) AS total
+         FROM pago p JOIN recurrente r ON r.id = p.recurrente_id
+        WHERE p.libro_id IN ${enL.sql} AND p.estado != 'omitido'
+          AND p.periodo IN (${conPlan.map((_, i) => `?${n + 1 + i}`).join(', ') || "''"})
+        GROUP BY p.libro_id, p.periodo, r.tipo`,
+    ).bind(...enL.valores, ...conPlan),
+  ]);
 
-  const { jars, transactions, budgets, recurring } = snap;
-
-  // Lo que esta en la papelera no existe para la pantalla, asi que tampoco
-  // puede existir aca: si el consejero suma una cuenta tirada, su patrimonio
-  // no es el que la persona ve, y esa es la peor forma de equivocarse.
-  const accounts = snap.accounts.filter((a) => a.trashedAt === null);
-  const categories = snap.categories.filter((c) => c.trashedAt === null);
-  const entities = snap.entities.filter((e) => e.trashedAt === null);
-
-  const activas = accounts.filter((c) => !c.archived);
-  // El indice se arma con TODAS, tiradas incluidas: un movimiento viejo de una
-  // categoria tirada sigue heredando su economia, y sin esto caeria en
-  // «sin clasificar» y desordenaria los totales por economia.
-  const indice = indexarCategorias(snap.categories);
-  const porDefecto = entidadPorDefecto(entities);
-
-  const saldosJarras = new Map(jars.map((j) => [j.id, j.balanceMinor]));
-  const libre = sinAsignar(activas, saldosJarras);
-  const flujoVida = flujoDeJarras(jars, snap.imputaciones, snap.jarTransfers, snap.jarAportes);
-
-  // Los ultimos N meses, del mas viejo al mas nuevo.
-  const hoy = new Date();
-  const meses = Array.from({ length: MESES }, (_, i) => {
-    const d = new Date(hoy.getFullYear(), hoy.getMonth() - (MESES - 1 - i), 1);
-    return claveMes(d.getTime());
-  });
-
-  const nombreEntidad = (id: string | null) =>
-    entities.find((e) => e.id === id)?.name ?? null;
-
-  const usosPorCategoria = new Map<string, { cantidad: number; totalMinor: number }>();
-  for (const t of transactions) {
-    if (!t.categoryId) continue;
-    const a = usosPorCategoria.get(t.categoryId) ?? { cantidad: 0, totalMinor: 0 };
-    a.cantidad += 1;
-    a.totalMinor += t.amountMinor;
-    usosPorCategoria.set(t.categoryId, a);
-  }
+  const sumar = (filas: Fila[]) => {
+    const m = new Map<string, { ingresos: number; gastos: number }>();
+    for (const f of filas) {
+      const k = clave(String(f.libro_id), String(f.periodo));
+      const t = m.get(k) ?? { ingresos: 0, gastos: 0 };
+      if (f.tipo === 'ingreso') t.ingresos += Number(f.total);
+      else t.gastos += Number(f.total);
+      m.set(k, t);
+    }
+    return m;
+  };
 
   return {
-    generadoEn: Date.now(),
-    moneda: snap.household.currency,
-
-    comoLeerlo: {
-      queEsEsto: 'Los numeros de este hogar ya calculados, para responder preguntas sin leer el codigo ni sumar movimientos a mano. Los movimientos crudos estan en GET /api/snapshot.',
-      invariantes: INVARIANTES,
-      tablas: TABLAS,
-    },
-
-    // --- de quien es la plata ---
-    economias: entities.map((e) => {
-      const suyas = transactions.filter((t) => entidadDe(t, indice) === e.id);
-      const r = resumir(suyas);
-      return {
-        id: e.id,
-        nombre: e.name,
-        tipo: e.kind,
-        archivada: e.archived,
-        movimientos: r.cantidad,
-        ingresoMinor: r.ingresoMinor,
-        gastoMinor: r.gastoMinor,
-        resultadoMinor: r.flujoMinor,
-        jarras: jarrasDe(jars, e.id).length,
-      };
-    }),
-    // Lo que todavia no tiene economia, para que nada desaparezca del total.
-    sinClasificar: (() => {
-      const sueltos = transactions.filter((t) => entidadDe(t, indice) === null);
-      const r = resumir(sueltos);
-      return { movimientos: r.cantidad, ingresoMinor: r.ingresoMinor, gastoMinor: r.gastoMinor, resultadoMinor: r.flujoMinor };
-    })(),
-
-    // --- donde esta la plata ---
-    patrimonioMinor: calcularPatrimonio(activas),
-    cuentas: activas.map((c) => ({
-      id: c.id, nombre: c.name, tipo: c.category, duenio: c.owner,
-      saldoMinor: c.balanceMinor, economia: nombreEntidad(c.entityId),
+    libros: (libros.results as Fila[]).map(aLibro),
+    movs: sumar(movs.results as Fila[]),
+    cierres: new Map((cierres.results as Fila[]).map((f) => {
+      const c = aCierre(f);
+      return [clave(c.libroId, c.periodo), c];
     })),
-
-    // --- para que esta guardada ---
-    enJarrasMinor: jars.reduce((s, j) => s + j.balanceMinor, 0),
-    sinAsignarMinor: libre,
-    jarras: jars.map((j) => {
-      const v = flujoVida.get(j.id) ?? { entroMinor: 0, salioMinor: 0 };
-      return {
-        id: j.id,
-        nombre: j.name,
-        economia: nombreEntidad(j.entityId),
-        regla: j.fillKind === 'resto' ? 'lo que sobre'
-          : j.fillKind === 'fijo' ? `${j.fillMinor ?? 0} centavos de cada ingreso`
-            : `${j.percentageBp / 100}% de cada ingreso`,
-        acumulaDePorVida: j.acumula,
-        saldoMinor: j.balanceMinor,
-        recibioEnLaVidaMinor: v.entroMinor,
-        gastoEnLaVidaMinor: v.salioMinor,
-        enRojo: j.balanceMinor < 0,
-      };
-    }),
-
-    // --- en que se va ---
-    // Solo las que se usaron alguna vez. De las 30 que hay, 13 cubren el 100%
-    // de la historia: listar las otras 17 es gastar tokens en nada.
-    categorias: categories
-      .filter((c) => !c.archived && usosPorCategoria.has(c.id))
-      .map((c) => ({
-        id: c.id, nombre: c.name, tipo: c.type,
-        economia: nombreEntidad(c.entityId),
-        usos: usosPorCategoria.get(c.id)?.cantidad ?? 0,
-        totalMinor: usosPorCategoria.get(c.id)?.totalMinor ?? 0,
-      })),
-    categoriasSinUsar: categories.filter(
-      (c) => !c.archived && !usosPorCategoria.has(c.id),
-    ).length,
-    gastoPorCategoria: porCategoria(transactions, categories, 'gasto')
-      .map((x) => ({
-        categoria: x.category?.name ?? 'Sin categoría',
-        economia: nombreEntidad(x.category?.entityId ?? null),
-        totalMinor: x.totalMinor, cantidad: x.cantidad,
-      })),
-
-    // --- como viene la mano ---
-    porMes: balancePorMes(transactions, meses)
-      .filter((m) => m.resumen.cantidad > 0)
-      .map((m) => ({
-        mes: m.periodo,
-        ingresoMinor: m.resumen.ingresoMinor,
-        gastoMinor: m.resumen.gastoMinor,
-        resultadoMinor: m.resumen.flujoMinor,
-        movimientos: m.resumen.cantidad,
-      })),
-    desdeSiempre: resumir(transactions),
-
-    // --- lo que viene ---
-    presupuestosDelMes: estadoPresupuestos(budgets, transactions, claveMes(Date.now()), categories)
-      .map((e) => ({
-        categoria: categories.find((c) => c.id === e.budget.categoryId)?.name ?? 'Todo el mes',
-        topeMinor: e.budget.amountMinor,
-        gastadoMinor: e.gastadoMinor,
-        excedido: e.gastadoMinor > e.budget.amountMinor,
-      })),
-    // Los eventos con nombre: «Viaje a Cancún». Solo miden, no apartan plata.
-    presupuestosDeEvento: budgets.filter((b) => b.name).map((b) => {
-      const gastado = gastadoEnEvento(b.id, transactions);
-      return {
-        nombre: b.name,
-        economia: nombreEntidad(b.entityId),
-        topeMinor: b.amountMinor,
-        gastadoMinor: gastado,
-        restanteMinor: b.amountMinor - gastado,
-        cerrado: b.closedAt !== null,
-        gastosCargados: transactions.filter((t) => t.budgetId === b.id).length,
-      };
-    }),
-
-    /**
-     * Lo que va a pasar solo en los proximos 30 dias.
-     *
-     * Sin esto el consejero solo ve el pasado y responde «te sobran $500»
-     * cuando el dia 5 se va el alquiler. Un consejo sobre plata que ignora lo
-     * que ya esta comprometido es peor que ninguno.
-     */
-    loQueViene: (() => {
-      const limite = Date.now() + 30 * 86_400_000;
-      const proximos = recurring.filter((r) => r.active && r.nextRun <= limite);
-      const entra = proximos.filter((r) => r.type === TxType.INGRESO)
-        .reduce((a, r) => a + r.amountMinor, 0);
-      const sale = proximos.filter((r) => r.type === TxType.GASTO)
-        .reduce((a, r) => a + r.amountMinor, 0);
-      return {
-        enLosProximos30Dias: proximos.length,
-        entraMinor: entra,
-        saleMinor: sale,
-        netoMinor: entra - sale,
-        patrimonioProyectadoMinor: calcularPatrimonio(activas) + entra - sale,
-      };
-    })(),
-
-    pagosHabituales: recurring.filter((r) => r.active).map((r) => ({
-      nombre: r.name,
-      tipo: r.type === TxType.INGRESO ? 'ingreso' : r.type === TxType.GASTO ? 'gasto' : 'otro',
-      montoMinor: r.amountMinor,
-      frecuencia: r.frequency,
-      economia: nombreEntidad(
-        r.entityId ?? (r.categoryId ? indice.get(r.categoryId)?.entityId ?? null : null) ?? porDefecto,
-      ),
-      repartEnJarras: r.distributeToJars,
-      proximo: r.nextRun,
-    })),
+    cerrados: new Set((cerrados.results as Fila[]).map((f) => String(f.periodo))),
+    plan: sumar(plan.results as Fila[]),
   };
 }
 
-export async function traer(_req: Request, env: Env, sesion: Sesion): Promise<Response> {
-  const resumen = await resumenDelHogar(env, sesion.householdId, sesion.memberId);
-  if (!resumen) return error('No se encontro el hogar', 404);
-  return json(resumen);
+function fila(d: Datos, libroId: string, per: string): FilaResumen {
+  const cierre = d.cierres.get(clave(libroId, per));
+  const cerrado = d.cerrados.has(per);
+  const usarCierre = cierre && (cerrado || cierre.origen === 'importado');
+  const m = d.movs.get(clave(libroId, per)) ?? { ingresos: 0, gastos: 0 };
+  const ingresos = usarCierre ? cierre.ingresos : m.ingresos;
+  const gastos = usarCierre ? cierre.gastos : m.gastos;
+
+  let capital: number | null = null;
+  let estimado = false;
+  if (usarCierre) {
+    capital = cierre.capital;
+  } else {
+    // Último capital anotado antes de este mes, más la ganancia desde entonces.
+    let ultimo: Cierre | undefined;
+    for (const c of d.cierres.values()) {
+      if (c.libroId === libroId && c.periodo < per && (!ultimo || c.periodo > ultimo.periodo)) ultimo = c;
+    }
+    if (ultimo) {
+      let acumulado = ultimo.capital;
+      for (let p = moverMes(ultimo.periodo, 1); p <= per; p = moverMes(p, 1)) {
+        const t = d.movs.get(clave(libroId, p));
+        if (t) acumulado += t.ingresos - t.gastos;
+      }
+      capital = acumulado;
+      estimado = true;
+    }
+  }
+
+  return {
+    libroId,
+    periodo: per,
+    ingresos,
+    gastos,
+    ganancia: ingresos - gastos,
+    capital,
+    capitalEstimado: estimado,
+    cerrado,
+    origen: usarCierre ? 'cierre' : 'movimientos',
+    plan: d.plan.get(clave(libroId, per)) ?? { ingresos: 0, gastos: 0 },
+  };
+}
+
+/** Filas de un mes (por libro) y las del mes anterior, para comparar. */
+export async function resumenMes(env: Env, ctx: Contexto, per: string) {
+  await asegurarPagos(env, ctx.householdId, per);
+  const anterior = moverMes(per, -1);
+  // Los movimientos se leen desde bastante antes para poder estimar el capital.
+  const d = await juntar(env, ctx, moverMes(per, -24), per, [per, anterior]);
+  return {
+    libros: d.libros,
+    filas: d.libros.map((l) => fila(d, l.id, per)),
+    anterior: d.libros.map((l) => fila(d, l.id, anterior)),
+    cerrado: d.cerrados.has(per),
+    cierres: [...d.cierres.values()].filter((c) => c.periodo === per),
+  };
+}
+
+/** A dónde va cada dólar: gastos por categoría en el mes. */
+async function gastosPorCategoria(env: Env, ctx: Contexto, per: string) {
+  const enL = enLibros(ctx, 1);
+  const n = enL.valores.length;
+  const r = rangoMes(per);
+  const { results } = await env.DB.prepare(
+    `SELECT libro_id, categoria_id, SUM(monto) AS total FROM movimiento
+      WHERE libro_id IN ${enL.sql} AND tipo = 'gasto' AND fecha >= ?${n + 1} AND fecha < ?${n + 2}
+      GROUP BY libro_id, categoria_id ORDER BY total DESC`,
+  ).bind(...enL.valores, r.desde, r.hasta).all<Fila>();
+  return results.map((f) => ({
+    libroId: String(f.libro_id),
+    categoriaId: f.categoria_id ? String(f.categoria_id) : null,
+    total: Number(f.total),
+  }));
+}
+
+/** Pagos fijos nuevos, cambiados o cancelados en el mes (de la bitácora). */
+async function cambiosDeSuscripciones(env: Env, ctx: Contexto, per: string) {
+  const [a, m] = per.split('-').map(Number);
+  const cinco = 5 * 3600_000;
+  const desde = Date.UTC(a, m - 1, 1) + cinco;
+  const hasta = Date.UTC(a, m, 1) + cinco;
+  const enL = enLibros(ctx, 4);
+  const { results } = await env.DB.prepare(
+    `SELECT accion, detalle, libro_id, creado_en FROM bitacora
+      WHERE household_id = ?1 AND creado_en >= ?2 AND creado_en < ?3
+        AND accion IN ('recurrente.crear', 'recurrente.cambiar', 'recurrente.cancelar')
+        AND libro_id IN ${enL.sql}
+      ORDER BY creado_en DESC LIMIT 50`,
+  ).bind(ctx.householdId, desde, hasta, ...enL.valores).all<Fila>();
+  return results.map((f) => ({
+    tipo: String(f.accion).split('.')[1] as 'crear' | 'cambiar' | 'cancelar',
+    detalle: String(f.detalle),
+    libroId: f.libro_id ? String(f.libro_id) : null,
+    creadoEn: Number(f.creado_en),
+  }));
+}
+
+/**
+ * Gastos que se repiten y todavía no son pago fijo: la misma nota y un monto
+ * parecido (±10 %) este mes y el anterior, cargados a mano.
+ */
+async function repetidosNuevos(env: Env, ctx: Contexto, per: string) {
+  const enL = enLibros(ctx, 1);
+  const n = enL.valores.length;
+  const r = rangoMes(per);
+  const antes = `${moverMes(per, -1)}-01`;
+  const { results } = await env.DB.prepare(
+    `SELECT m.libro_id, m.categoria_id, TRIM(m.nota) AS nota, MAX(m.monto) AS monto
+       FROM movimiento m
+      WHERE m.libro_id IN ${enL.sql} AND m.tipo = 'gasto' AND m.pago_id IS NULL
+        AND m.fecha >= ?${n + 1} AND m.fecha < ?${n + 2} AND TRIM(COALESCE(m.nota, '')) != ''
+        AND EXISTS (
+          SELECT 1 FROM movimiento p
+           WHERE p.libro_id = m.libro_id AND p.tipo = 'gasto' AND p.pago_id IS NULL
+             AND p.fecha >= ?${n + 3} AND p.fecha < ?${n + 1}
+             AND LOWER(TRIM(p.nota)) = LOWER(TRIM(m.nota))
+             AND ABS(p.monto - m.monto) * 10 <= m.monto)
+        AND NOT EXISTS (
+          SELECT 1 FROM recurrente x
+           WHERE x.libro_id = m.libro_id AND x.activo = 1 AND LOWER(x.nombre) = LOWER(TRIM(m.nota)))
+      GROUP BY m.libro_id, LOWER(TRIM(m.nota)) LIMIT 10`,
+  ).bind(...enL.valores, r.desde, r.hasta, antes).all<Fila>();
+  return results.map((f) => ({
+    libroId: String(f.libro_id),
+    categoriaId: f.categoria_id ? String(f.categoria_id) : null,
+    nota: String(f.nota),
+    monto: Number(f.monto),
+  }));
+}
+
+// --- rutas -------------------------------------------------------------------
+
+const periodoPedido = (req: Request) =>
+  periodo(new URL(req.url).searchParams.get('periodo') ?? periodoDe(hoyPanama()), 'periodo');
+
+/** Todo lo de la pantalla de inicio en un solo pedido. */
+export async function inicio(req: Request, env: Env, sesion: Sesion): Promise<Response> {
+  const ctx = await contexto(env, sesion);
+  const per = periodoPedido(req);
+  const [resumen, pagos, repetidos] = await Promise.all([
+    resumenMes(env, ctx, per),
+    pagosDe(env, ctx, per),
+    repetidosNuevos(env, ctx, per),
+  ]);
+  const enL = enLibros(ctx, 1);
+  const { results } = await env.DB.prepare(
+    `SELECT * FROM movimiento WHERE libro_id IN ${enL.sql} ORDER BY fecha DESC, creado_en DESC LIMIT 6`,
+  ).bind(...enL.valores).all<Fila>();
+
+  // El mes anterior quedó sin cerrar: se le recuerda al dueño.
+  const anterior = moverMes(per, -1);
+  const anteriorSinCerrar = ctx.rol === 'dueno' && per === periodoDe(hoyPanama())
+    && !(await mesCerrado(env, ctx.householdId, anterior))
+    && resumen.anterior.some((f) => f.ingresos > 0 || f.gastos > 0);
+
+  return json({
+    periodo: per,
+    ...resumen,
+    ...pagos,
+    recientes: results.map(aMovimiento),
+    repetidos,
+    anteriorSinCerrar: anteriorSinCerrar ? anterior : null,
+  });
+}
+
+export async function mes(req: Request, env: Env, sesion: Sesion): Promise<Response> {
+  const ctx = await contexto(env, sesion);
+  const per = periodoPedido(req);
+  const [resumen, categorias, suscripciones] = await Promise.all([
+    resumenMes(env, ctx, per),
+    gastosPorCategoria(env, ctx, per),
+    cambiosDeSuscripciones(env, ctx, per),
+  ]);
+  return json({ periodo: per, ...resumen, categorias, suscripciones });
+}
+
+export async function anio(req: Request, env: Env, sesion: Sesion): Promise<Response> {
+  const ctx = await contexto(env, sesion);
+  const a = entero(Number(new URL(req.url).searchParams.get('anio') ?? hoyPanama().slice(0, 4)), 'anio',
+    { min: 2000, max: 2100 });
+  const meses = Array.from({ length: 12 }, (_, i) => `${a}-${String(i + 1).padStart(2, '0')}`);
+  const d = await juntar(env, ctx, `${a - 2}-01`, `${a}-12`, []);
+  return json({
+    anio: a,
+    libros: d.libros,
+    filas: d.libros.flatMap((l) => meses.map((p) => fila(d, l.id, p))),
+  });
+}
+
+/** Lo que pide la hoja de cierre: totales del mes, capital estimado y diezmos. */
+export function calcularCierre(l: Libro, ingresos: number, capital: number) {
+  const diezmo = l.diezmoBase === 'ingresos' ? porcentaje(ingresos, l.diezmoBp)
+    : l.diezmoBase === 'capital' ? porcentaje(capital, l.diezmoBp) : 0;
+  const generosidad = porcentaje(ingresos, l.generosidadBp);
+  return { diezmo, generosidad };
+}
+
+export async function cerrarMes(
+  env: Env, ctx: Contexto, per: string, capitales: Record<string, number>,
+): Promise<{ cierres: Cierre[]; siguiente: string }> {
+  exigirDueno(ctx, 'Cerrar el mes');
+  if (per > periodoDe(hoyPanama())) throw new ErrorHttp(400, 'No se puede cerrar un mes que todavía no empezó');
+  if (await mesCerrado(env, ctx.householdId, per)) throw new ErrorHttp(409, 'Ese mes ya está cerrado');
+
+  const resumen = await resumenMes(env, ctx, per);
+  const t = Date.now();
+  const cierres: Cierre[] = [];
+  const sentencias: D1PreparedStatement[] = [];
+
+  for (const l of resumen.libros.filter((x) => !x.archivado)) {
+    const f = resumen.filas.find((x) => x.libroId === l.id)!;
+    const capital = capitales[l.id];
+    if (capital === undefined) throw new ErrorHttp(400, `Falta el saldo del banco de ${l.nombre}`);
+    const { diezmo, generosidad } = calcularCierre(l, f.ingresos, capital);
+    const c: Cierre = {
+      libroId: l.id, periodo: per, ingresos: f.ingresos, gastos: f.gastos, capital, diezmo, generosidad, origen: 'app',
+    };
+    cierres.push(c);
+    sentencias.push(env.DB.prepare(
+      `INSERT OR REPLACE INTO cierre (id, household_id, libro_id, periodo, ingresos, gastos, capital, diezmo,
+                                      generosidad, origen, cerrado_por, cerrado_en)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'app', ?10, ?11)`,
+    ).bind(`${l.id}:cierre:${per}`, ctx.householdId, l.id, per, f.ingresos, f.gastos, capital, diezmo, generosidad,
+           ctx.memberId, t));
+  }
+
+  sentencias.push(
+    env.DB.prepare('INSERT INTO mes_cerrado (household_id, periodo, cerrado_por, cerrado_en) VALUES (?1, ?2, ?3, ?4)')
+      .bind(ctx.householdId, per, ctx.memberId, t),
+    anotar(env, ctx, 'mes.cerrar', `Cerró ${per}: ${cierres.map((c) => {
+      const l = resumen.libros.find((x) => x.id === c.libroId);
+      return `${l?.nombre} ganancia ${dolares(c.ingresos - c.gastos)}, banco ${dolares(c.capital)}`;
+    }).join('; ')}`),
+  );
+  await env.DB.batch(sentencias);
+
+  // Abre el mes siguiente con sus pagos fijos.
+  const siguiente = moverMes(per, 1);
+  await asegurarPagos(env, ctx.householdId, siguiente);
+  return { cierres, siguiente };
+}
+
+export async function cerrar(req: Request, env: Env, sesion: Sesion): Promise<Response> {
+  const ctx = await contexto(env, sesion);
+  const body = await cuerpo(req);
+  const per = periodo(body.periodo, 'periodo');
+  const capitales: Record<string, number> = {};
+  if (typeof body.capitales !== 'object' || body.capitales === null) throw new ErrorHttp(400, 'Faltan los saldos del banco');
+  for (const [k, v] of Object.entries(body.capitales as Record<string, unknown>)) {
+    capitales[k] = entero(v, 'capital', { min: -100_000_000_00, max: 100_000_000_00 });
+  }
+  const r = await cerrarMes(env, ctx, per, capitales);
+  await avisar(env, ctx, 'cierre');
+  return json(r);
+}
+
+export async function reabrir(_req: Request, env: Env, sesion: Sesion, per: string): Promise<Response> {
+  const ctx = await contexto(env, sesion);
+  exigirDueno(ctx, 'Reabrir un mes');
+  const p = periodo(per, 'periodo');
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM mes_cerrado WHERE household_id = ?1 AND periodo = ?2').bind(ctx.householdId, p),
+    // Los cierres que hizo la app se rehacen al volver a cerrar; los del Excel se quedan.
+    env.DB.prepare(`DELETE FROM cierre WHERE household_id = ?1 AND periodo = ?2 AND origen = 'app'`)
+      .bind(ctx.householdId, p),
+    anotar(env, ctx, 'mes.reabrir', `Reabrió ${p}`),
+  ]);
+  await avisar(env, ctx, 'cierre');
+  return json({ ok: true });
 }

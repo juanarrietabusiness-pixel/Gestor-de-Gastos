@@ -9,10 +9,9 @@ import {
   cerrarSesion, cookieDeSesion, cookieVacia, crearSesion, hashearPassword,
   limpiarSesiones, verificarPassword, type Sesion,
 } from '../auth.ts';
-import { aMember } from '../db.ts';
 import type { Env } from '../env.ts';
 import { ahora, claveDerivada, color, cuerpo, email, error, json, nuevoId, texto } from '../http.ts';
-import { CATEGORIAS_INICIALES, JARRAS_INICIALES, NEGOCIOS_INICIALES } from '../seed.ts';
+import { LIBROS_MIEMBRO, idLibro, sentenciasPlantilla } from '../plantilla.ts';
 
 const esHttps = (req: Request): boolean => new URL(req.url).protocol === 'https:';
 
@@ -52,10 +51,12 @@ export async function setup(req: Request, env: Env): Promise<Response> {
     env.DB.prepare('INSERT INTO household (id, name, currency, created_at) VALUES (?1, ?2, ?3, ?4)')
       .bind(householdId, nombreHogar, moneda, t),
     env.DB.prepare(
-      `INSERT INTO member (id, household_id, email, password_hash, password_salt, iterations, display_name, color, created_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`,
+      `INSERT INTO member (id, household_id, email, password_hash, password_salt, iterations, display_name, color,
+                           created_at, rol)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'dueno')`,
     ).bind(memberId, householdId, mail, hash, salt, iterations, nombre, color(body.color, '#10b981'), t),
-    ...sentenciasSemilla(env, householdId, t),
+    // Los tres libros del Excel, con sus categorías y pagos fijos.
+    ...sentenciasPlantilla(env, householdId, t),
   ];
 
   await env.DB.batch(sentencias);
@@ -66,69 +67,12 @@ export async function setup(req: Request, env: Env): Promise<Response> {
   });
 }
 
-/** Categorias y jarras por defecto, en las mismas sentencias del alta. */
-function sentenciasSemilla(env: Env, householdId: string, t: number) {
-  const out = [];
-
-  // La entidad Familia, y las categorias y jarras de la casa cuelgan de ella. El id es
-  // deterministico igual que en la migracion 0005, para que un hogar creado
-  // antes y uno creado despues se vean iguales.
-  const familiaId = `${householdId}:familia`;
-  out.push(
-    env.DB.prepare(
-      `INSERT INTO entity (id, household_id, name, kind, color, icon, display_order, archived, created_at)
-       VALUES (?1, ?2, 'Familia', 'personal', '#14655a', 'house', 0, 0, ?3)`,
-    ).bind(familiaId, householdId, t),
-  );
-
-  for (const [i, c] of CATEGORIAS_INICIALES.entries()) {
-    out.push(
-      env.DB.prepare(
-        `INSERT INTO category (id, household_id, name, type, parent_id, icon, color,
-                               archived, display_order, created_at, entity_id)
-         VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6, 0, ?7, ?8, ?9)`,
-      ).bind(nuevoId(), householdId, c.name, c.type, c.icon, c.color, i, t, familiaId),
-    );
-  }
-
-  for (const [i, j] of JARRAS_INICIALES.entries()) {
-    out.push(
-      env.DB.prepare(
-        `INSERT INTO jar (id, household_id, name, percentage_bp, color, icon,
-                          display_order, acumula, created_at, entity_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)`,
-      ).bind(nuevoId(), householdId, j.name, j.percentageBp, j.color, j.icon, i,
-             j.acumula ? 1 : 0, t, familiaId),
-    );
-  }
-
-  // Los negocios, despues de Familia y con sus propias categorias. El orden de
-  // las categorias sigue al de la casa para que no se mezclen en las listas.
-  let orden = CATEGORIAS_INICIALES.length;
-  for (const [i, n] of NEGOCIOS_INICIALES.entries()) {
-    const entidadId = nuevoId();
-    out.push(
-      env.DB.prepare(
-        `INSERT INTO entity (id, household_id, name, kind, color, icon, display_order, archived, created_at)
-         VALUES (?1, ?2, ?3, 'negocio', ?4, ?5, ?6, 0, ?7)`,
-      ).bind(entidadId, householdId, n.name, n.color, n.icon, i + 1, t),
-    );
-    for (const c of n.categorias) {
-      out.push(
-        env.DB.prepare(
-          `INSERT INTO category (id, household_id, name, type, parent_id, icon, color,
-                                 archived, display_order, created_at, entity_id)
-           VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6, 0, ?7, ?8, ?9)`,
-        ).bind(nuevoId(), householdId, c.name, c.type, c.icon, c.color, orden++, t, entidadId),
-      );
-    }
-  }
-
-  return out;
-}
-
-/** La persona ya dentro invita a su pareja. Tope duro de dos. */
+/**
+ * El dueño invita a su pareja. Tope duro de dos.
+ * Entra como miembro y ve Baby Caleb y Hogar, hasta que el dueño cambie eso.
+ */
 export async function invitar(req: Request, env: Env, sesion: Sesion): Promise<Response> {
+  if (sesion.rol !== 'dueno') return error('Solo el dueño puede invitar', 403);
   const body = await cuerpo(req);
 
   const { total } = await env.DB.prepare(
@@ -151,15 +95,27 @@ export async function invitar(req: Request, env: Env, sesion: Sesion): Promise<R
   const memberId = nuevoId();
   const { hash, salt, iterations } = await hashearPassword(pass);
 
-  await env.DB.prepare(
-    `INSERT INTO member (id, household_id, email, password_hash, password_salt, iterations, display_name, color, created_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`,
-  ).bind(memberId, sesion.householdId, mail, hash, salt, iterations, nombre, color(body.color, '#6366f1'), t).run();
+  const libros = Array.isArray(body.libros)
+    ? (body.libros as unknown[]).map(String)
+    : LIBROS_MIEMBRO.map((clave) => idLibro(sesion.householdId, clave));
 
-  const fila = await env.DB.prepare('SELECT * FROM member WHERE id = ?1').bind(memberId)
-    .first<Record<string, unknown>>();
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO member (id, household_id, email, password_hash, password_salt, iterations, display_name, color,
+                           created_at, rol)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'miembro')`,
+    ).bind(memberId, sesion.householdId, mail, hash, salt, iterations, nombre, color(body.color, '#8b5cf6'), t),
+    ...libros.map((l) => env.DB.prepare(
+      `INSERT OR IGNORE INTO permiso (member_id, libro_id)
+       SELECT ?1, id FROM libro WHERE id = ?2 AND household_id = ?3`,
+    ).bind(memberId, l, sesion.householdId)),
+    env.DB.prepare(
+      `INSERT INTO bitacora (household_id, member_id, accion, detalle, libro_id, creado_en)
+       VALUES (?1, ?2, 'persona.invitar', ?3, NULL, ?4)`,
+    ).bind(sesion.householdId, sesion.memberId, `Invitó a ${nombre}`, t),
+  ]);
 
-  return json({ member: fila ? aMember(fila) : null });
+  return json({ id: memberId });
 }
 
 export async function login(req: Request, env: Env): Promise<Response> {

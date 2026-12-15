@@ -97,6 +97,8 @@ export interface Sesion {
   email: string;
   displayName: string;
   color: string;
+  /** El dueño ve y hace todo; un miembro, solo en los libros que le habilitan. */
+  rol: 'dueno' | 'miembro';
 }
 
 export async function crearSesion(
@@ -153,7 +155,7 @@ export async function sesionActual(req: Request, env: Env): Promise<Sesion | nul
   if (!token) return null;
 
   const fila = await env.DB.prepare(
-    `SELECT s.expires_at, m.id AS member_id, m.household_id, m.email, m.display_name, m.color
+    `SELECT s.expires_at, m.id AS member_id, m.household_id, m.email, m.display_name, m.color, m.rol
        FROM session s
        JOIN member m ON m.id = s.member_id
       WHERE s.token_hash = ?1`,
@@ -161,7 +163,7 @@ export async function sesionActual(req: Request, env: Env): Promise<Sesion | nul
     .bind(await sha256Hex(token))
     .first<{
       expires_at: number; member_id: string; household_id: string;
-      email: string; display_name: string; color: string;
+      email: string; display_name: string; color: string; rol: string;
     }>();
 
   if (!fila) return null;
@@ -177,6 +179,7 @@ export async function sesionActual(req: Request, env: Env): Promise<Sesion | nul
     email: fila.email,
     displayName: fila.display_name,
     color: fila.color,
+    rol: fila.rol === 'dueno' ? 'dueno' : 'miembro',
   };
 }
 
