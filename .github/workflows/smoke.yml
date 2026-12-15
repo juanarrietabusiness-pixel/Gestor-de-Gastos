@@ -47,8 +47,8 @@ jobs:
 
       - name: Ejecutar la prueba
         env:
-          # La URL publicada, la que muestra el resumen del workflow Publicar.
-          # Va en la variable URL_APP (Settings > Secrets and variables >
-          # Actions > Variables). Sin ella, la prueba se niega a correr.
-          URL_APP: ${{ vars.URL_APP }}
+          # La URL publicada. Si se define la variable URL_APP (Settings >
+          # Secrets and variables > Actions > Variables), manda esa; si no,
+          # la de workers.dev.
+          URL_APP: ${{ vars.URL_APP || 'https://gestor-de-gastos.juanarrietabusiness.workers.dev' }}
         run: node scripts/smoke-realtime.mjs

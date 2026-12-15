@@ -219,8 +219,8 @@ El consejero necesita la clave de mentira apuntando al servidor falso:
 En local wrangler simula los WebSockets; lo que puede fallar de verdad (la
 hibernación, que las dos personas caigan en la misma instancia del hogar, el
 upgrade detrás del borde) solo existe en producción. Para eso está **Actions →
-Probar tiempo real → Run workflow**, con la variable `URL_APP` (Settings →
-Secrets and variables → Actions → *Variables*). Siembra un hogar de prueba con
+Probar tiempo real → Run workflow** (prueba la URL de workers.dev, o la que
+pongas en la variable `URL_APP` si algún día usas dominio propio). Siembra un hogar de prueba con
 prefijo `__smoke__`, abre dos WebSockets, registra y borra un gasto, comprueba
 que el aviso llegue al otro lado, y borra todo.
 
