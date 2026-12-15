@@ -96,6 +96,9 @@ export default {
 
     try {
       if (url.pathname === '/mcp' || url.pathname.startsWith('/mcp/')) return await manejarMcp(req, env, url);
+      // El MCP entra con su clave, sin OAuth. Si un cliente pregunta por OAuth,
+      // un 404 claro (y no la página de la app) le dice que no hay.
+      if (url.pathname.startsWith('/.well-known/oauth')) return error('Este servidor no usa OAuth', 404);
       // Todo lo que no sea /api lo sirve la app compilada.
       if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(req);
       return await manejarApi(req, env, url);
