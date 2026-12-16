@@ -1,7 +1,7 @@
 /** De filas de D1 (snake_case) a los tipos de la app (camelCase). */
 
 import type {
-  Categoria, Cierre, Fuente, Libro, Movimiento, Recurrente,
+  AjusteSaldo, Categoria, Cierre, Fuente, Libro, Movimiento, Recurrente,
 } from '../shared/tipos.ts';
 
 export type Fila = Record<string, unknown>;
@@ -77,6 +77,15 @@ export const aRecurrente = (f: Fila): Recurrente => ({
   activo: b(f.activo),
   formula: sN(f.formula) === 'diezmo' ? 'diezmo' : null,
   nota: sN(f.nota),
+});
+
+export const aAjuste = (f: Fila): AjusteSaldo => ({
+  id: s(f.id),
+  libroId: s(f.libro_id),
+  fecha: s(f.fecha),
+  saldo: n(f.saldo),
+  creadoPor: f.creado_por ? s(f.creado_por) : null,
+  creadoEn: n(f.creado_en),
 });
 
 export const aCierre = (f: Fila): Cierre => ({

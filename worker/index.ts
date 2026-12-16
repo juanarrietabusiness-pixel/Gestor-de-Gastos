@@ -11,6 +11,7 @@ import { ErrorHttp, ErrorValidacion, cuerpo, error, json, texto } from './http.t
 import { tareaDiaria } from './cron.ts';
 import { borrarClave, crearClave, listarClaves, manejarMcp } from './mcp.ts';
 import * as auth from './routes/auth.ts';
+import * as ajustes from './routes/ajustes.ts';
 import * as consejo from './routes/consejo.ts';
 import * as deudas from './routes/deudas.ts';
 import * as libros from './routes/libros.ts';
@@ -42,6 +43,7 @@ const RUTAS: Record<string, Partial<Record<string, Handler>>> = {
   '/api/resumen': { GET: resumen.mes },
   '/api/resumen/anio': { GET: resumen.anio },
   '/api/cierres': { POST: resumen.cerrar },
+  '/api/ajustes': { POST: ajustes.crear },
   '/api/renta': { GET: renta.resumen },
   '/api/renta/excel': { GET: renta.excel },
   '/api/claves': {
@@ -71,6 +73,7 @@ const RUTAS_CON_ID: { prefijo: string; sufijo?: string; metodos: Partial<Record<
   { prefijo: '/api/deudas/', metodos: { DELETE: deudas.borrar } },
   { prefijo: '/api/abonos/', metodos: { DELETE: deudas.borrarAbono } },
   { prefijo: '/api/cierres/', sufijo: '/reabrir', metodos: { POST: resumen.reabrir } },
+  { prefijo: '/api/ajustes/', metodos: { DELETE: ajustes.borrar } },
   {
     prefijo: '/api/claves/',
     metodos: {

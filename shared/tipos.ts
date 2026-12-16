@@ -146,6 +146,16 @@ export interface Cierre {
   origen: 'app' | 'importado';
 }
 
+/** Lo que decía el banco de un libro un día: el estimado parte de ahí. */
+export interface AjusteSaldo {
+  id: string;
+  libroId: string;
+  fecha: string;
+  saldo: number;
+  creadoPor: string | null;
+  creadoEn: number;
+}
+
 export interface EntradaBitacora {
   id: number;
   memberId: string | null;

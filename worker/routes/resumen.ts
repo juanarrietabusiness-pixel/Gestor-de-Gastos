@@ -6,18 +6,19 @@
  *   cierre (o viene del Excel), mandan los números del cierre.
  * - Ganancia = ingresos − gastos.
  * - Capital en banco: el que se anotó al cerrar. Si el mes está abierto, se
- *   estima con el último capital anotado más la ganancia desde entonces.
+ *   estima desde lo último que se anotó del banco —un cierre o un "ajustar
+ *   saldo de hoy", lo que sea más nuevo— más lo que pasó después.
  * - Plan: lo que dicen los pagos fijos del mes.
  */
 
 import type { Sesion } from '../auth.ts';
 import type { Env } from '../env.ts';
-import type { Cierre, FilaResumen, Libro } from '../../shared/tipos.ts';
+import type { AjusteSaldo, Cierre, FilaResumen, Libro } from '../../shared/tipos.ts';
 import { hoyPanama, moverMes, periodoDe, porcentaje, rangoMes } from '../../shared/quincena.ts';
 import {
   anotar, avisar, contexto, dolares, enLibros, exigirDueno, mesCerrado, type Contexto,
 } from '../acceso.ts';
-import { aCierre, aLibro, aMovimiento, type Fila } from '../filas.ts';
+import { aAjuste, aCierre, aLibro, aMovimiento, type Fila } from '../filas.ts';
 import { ErrorHttp, cuerpo, entero, json, periodo } from '../http.ts';
 import { asegurarPagos } from '../pagos.ts';
 import { pagosDe } from './recurrentes.ts';
@@ -31,6 +32,11 @@ interface Datos {
   cierres: Map<string, Cierre>;
   cerrados: Set<string>;
   plan: Map<string, { ingresos: number; gastos: number }>;
+  /**
+   * Ajustes de saldo hasta el último mes, del más viejo al más nuevo. `resto`
+   * es lo que pasó en su mismo mes después del ajuste (ingresos − gastos).
+   */
+  ajustes: (AjusteSaldo & { resto: number })[];
 }
 
 /** Junta todo lo necesario para armar filas entre dos meses (incluidos). */
@@ -40,7 +46,7 @@ async function juntar(env: Env, ctx: Contexto, desdePer: string, hastaPer: strin
   const desde = `${desdePer}-01`;
   const hasta = `${moverMes(hastaPer, 1)}-01`;
 
-  const [libros, movs, cierres, cerrados, plan] = await env.DB.batch([
+  const [libros, movs, cierres, cerrados, plan, ajustes] = await env.DB.batch([
     env.DB.prepare(`SELECT * FROM libro WHERE id IN ${enL.sql} ORDER BY orden`).bind(...enL.valores),
     env.DB.prepare(
       `SELECT libro_id, substr(fecha, 1, 7) AS periodo, tipo, SUM(monto) AS total
@@ -59,6 +65,19 @@ async function juntar(env: Env, ctx: Contexto, desdePer: string, hastaPer: strin
           AND p.periodo IN (${conPlan.map((_, i) => `?${n + 1 + i}`).join(', ') || "''"})
         GROUP BY p.libro_id, p.periodo, r.tipo`,
     ).bind(...enL.valores, ...conPlan),
+    // Después del ajuste cuenta lo que tiene fecha posterior, o la misma fecha
+    // pero se registró después. Lo de antes ya estaba en el saldo del banco.
+    env.DB.prepare(
+      `SELECT a.*, COALESCE((
+          SELECT SUM(CASE WHEN m.tipo = 'ingreso' THEN m.monto ELSE -m.monto END)
+            FROM movimiento m
+           WHERE m.libro_id = a.libro_id AND substr(m.fecha, 1, 7) = substr(a.fecha, 1, 7)
+             AND (m.fecha > a.fecha OR (m.fecha = a.fecha AND m.creado_en > a.creado_en))
+        ), 0) AS resto
+         FROM ajuste_saldo a
+        WHERE a.libro_id IN ${enL.sql} AND a.fecha < ?${n + 1}
+        ORDER BY a.fecha, a.creado_en`,
+    ).bind(...enL.valores, hasta),
   ]);
 
   const sumar = (filas: Fila[]) => {
@@ -82,6 +101,7 @@ async function juntar(env: Env, ctx: Contexto, desdePer: string, hastaPer: strin
     })),
     cerrados: new Set((cerrados.results as Fila[]).map((f) => String(f.periodo))),
     plan: sumar(plan.results as Fila[]),
+    ajustes: (ajustes.results as Fila[]).map((f) => ({ ...aAjuste(f), resto: Number(f.resto ?? 0) })),
   };
 }
 
@@ -98,12 +118,27 @@ function fila(d: Datos, libroId: string, per: string): FilaResumen {
   if (usarCierre) {
     capital = cierre.capital;
   } else {
-    // Último capital anotado antes de este mes, más la ganancia desde entonces.
+    // Lo último anotado del banco antes de que termine este mes: el cierre de
+    // un mes anterior o un ajuste de saldo, el más nuevo. Un cierre vale por
+    // el fin de su mes, así que gana sobre un ajuste hecho dentro de ese mes.
     let ultimo: Cierre | undefined;
     for (const c of d.cierres.values()) {
       if (c.libroId === libroId && c.periodo < per && (!ultimo || c.periodo > ultimo.periodo)) ultimo = c;
     }
-    if (ultimo) {
+    let ajuste: Datos['ajustes'][number] | undefined;
+    for (const a of d.ajustes) {
+      const pa = periodoDe(a.fecha);
+      if (a.libroId === libroId && pa <= per && (!ultimo || pa > ultimo.periodo)) ajuste = a;
+    }
+    if (ajuste) {
+      let acumulado = ajuste.saldo + ajuste.resto;
+      for (let p = moverMes(periodoDe(ajuste.fecha), 1); p <= per; p = moverMes(p, 1)) {
+        const t = d.movs.get(clave(libroId, p));
+        if (t) acumulado += t.ingresos - t.gastos;
+      }
+      capital = acumulado;
+      estimado = true;
+    } else if (ultimo) {
       let acumulado = ultimo.capital;
       for (let p = moverMes(ultimo.periodo, 1); p <= per; p = moverMes(p, 1)) {
         const t = d.movs.get(clave(libroId, p));
@@ -140,6 +175,11 @@ export async function resumenMes(env: Env, ctx: Contexto, per: string) {
     anterior: d.libros.map((l) => fila(d, l.id, anterior)),
     cerrado: d.cerrados.has(per),
     cierres: [...d.cierres.values()].filter((c) => c.periodo === per),
+    /** El último ajuste de saldo de cada libro, hasta este mes. */
+    ajustes: d.libros.flatMap((l) => {
+      const a = d.ajustes.filter((x) => x.libroId === l.id).at(-1);
+      return a ? [{ id: a.id, libroId: a.libroId, fecha: a.fecha, saldo: a.saldo, creadoPor: a.creadoPor, creadoEn: a.creadoEn }] : [];
+    }),
   };
 }
 

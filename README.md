@@ -14,6 +14,8 @@ Google ni servicios de terceros.
   siguiente. Solo Juan reabre.
 - **Resumen.** Ingresos, gastos, ganancia y capital por libro; cambio contra el
   mes anterior; *a dónde va cada dólar*; el año completo.
+- **Ajustar saldo de hoy.** En Inicio, junto a *En el banco*, Juan anota lo que
+  dice el banco de cada libro sin cerrar el mes, y el estimado parte de ahí.
 - **Deudas** con abonos, **ingresos esperados** y **renta**: Excel anual por
   libro con lo deducible y si tiene foto del recibo, para el contador.
 - **Dos personas, cada una con su permiso.** La esposa ve y registra en Baby
@@ -202,6 +204,7 @@ limpia (borrar `.wrangler/state` antes de cada una):
 | `prueba-fase3.mjs` | Cierre de diciembre: la fila del RESUMEN, diezmo, y enero abierto |
 | `prueba-fase4.mjs` | El MCP: registrar un gasto y pedir el resumen desde Claude |
 | `prueba-fase5.mjs` | El Excel anual de renta abre bien (openpyxl y LibreOffice) |
+| `prueba-ajuste.mjs` | Ajustar el saldo de hoy: el estimado, los permisos y el cierre |
 | `prueba-consejero.mjs` | El consejero contra un Claude de mentira, sin gastar |
 
 ```bash
@@ -250,8 +253,13 @@ en $107.51 el 15 y $107.50 el 30, y la suma da exacta.
 Para corregir, Juan reabre, corrige y vuelve a cerrar. Los meses que vinieron
 del Excel conservan su fila aunque se reabran.
 
-**El capital del mes en curso es estimado.** Sale del último saldo real
-anotado al cerrar más la ganancia desde entonces, y la app lo dice.
+**El capital del mes en curso es estimado.** Sale de lo último que se anotó
+del banco —un cierre o un *ajustar saldo de hoy*, lo más nuevo— más lo que
+pasó después, y la app lo dice. Después de un ajuste cuenta lo que tiene fecha
+posterior, o la misma fecha pero se registró después: un gasto de ayer que se
+anota tarde ya estaba en el saldo del banco y no se descuenta otra vez. Un
+cierre vale por el fin de su mes, así que manda sobre un ajuste hecho dentro
+de ese mes.
 
 **Las tablas viejas siguen ahí.** La migración 0014 solo agrega; lo de la
 versión anterior queda intacto en la base.
@@ -261,8 +269,8 @@ versión anterior queda intacto en la base.
 En **Más → Claude** cada persona crea su clave (se muestra una sola vez) y la
 pega en Claude como conector, con la URL `…/mcp/<clave>`. Herramientas:
 registrar movimiento, ver resumen, ver libros, pagos pendientes, marcar
-pagado, agregar pago fijo, buscar movimientos, deudas y cerrar mes (solo
-Juan). Cada clave ve lo mismo que su dueño en la app, y lo que se registra
+pagado, agregar pago fijo, buscar movimientos, deudas, y —solo Juan— ajustar
+el saldo de hoy y cerrar mes. Cada clave ve lo mismo que su dueño en la app, y lo que se registra
 queda a su nombre en la bitácora.
 
 ## El consejero

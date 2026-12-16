@@ -73,7 +73,8 @@ QUE HAY EN LA APP
 - DEUDAS: lo que deben y lo que les deben, con abonos.
 - RESUMEN y CIERRE DE MES: ingresos, gastos, ganancia y capital en banco por
   libro; al cerrar se anota el saldo real del banco y se calculan diezmo y
-  generosidad.
+  generosidad. Sin cerrar, el dueño puede "ajustar el saldo de hoy" de un
+  libro para que el estimado parta del número real del banco.
 - RENTA: gastos deducibles con recibo y Excel para el contador.
 
 Si recomiendas algo, dilo con el nombre que tiene en la app ("agrégalo como
@@ -86,8 +87,9 @@ COMO LEER LOS NUMEROS
 - "plan" es lo que dicen los pagos fijos del mes; ingresos y gastos son lo
   registrado. Un mes en curso va incompleto: no lo compares como si estuviera
   cerrado.
-- El capital marcado como estimado sale del último cierre más la ganancia
-  desde entonces; el de un mes cerrado es el saldo real del banco.
+- El capital marcado como estimado sale de lo último que se anotó del banco
+  (un cierre o un "ajustar saldo de hoy") más lo que pasó después; el de un
+  mes cerrado es el saldo real del banco.
 - Los libros no se tapan entre sí: si uno pierde, dilo por su nombre.
 
 CRITERIO

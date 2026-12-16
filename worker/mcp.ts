@@ -20,6 +20,7 @@ import { buscarMovimientos, crearMovimiento } from './routes/movimientos.ts';
 import { crearRecurrente, marcarPagado, pagosDe } from './routes/recurrentes.ts';
 import { listarDeudas } from './routes/deudas.ts';
 import { cerrarMes, resumenMes } from './routes/resumen.ts';
+import { ajustarSaldos } from './routes/ajustes.ts';
 
 const VERSIONES = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
@@ -162,6 +163,23 @@ const HERRAMIENTAS: Herramienta[] = [
     title: 'Ver deudas',
     description: 'Lo que se debe y lo que nos deben, por libro, con lo abonado y el saldo.',
     inputSchema: { type: 'object', properties: { libro: LIBRO } },
+  },
+  {
+    name: 'ajustar_saldo',
+    title: 'Ajustar el saldo de hoy',
+    description: 'Anota cuánto hay HOY en el banco de uno o más libros, para que "en el banco" parta de ahí. No cierra ni cambia ningún mes. Solo el dueño. Si hay pagos fijos de antes de hoy sin marcar que ya salieron del banco, conviene marcarlos antes.',
+    soloDueno: true,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        saldos: {
+          type: 'object',
+          description: 'Saldo de hoy en el banco de cada libro, en dólares. Ejemplo: {"Baby Caleb": 1450.75}',
+          additionalProperties: { type: 'number' },
+        },
+      },
+      required: ['saldos'],
+    },
   },
   {
     name: 'cerrar_mes',
@@ -400,6 +418,19 @@ async function ejecutar(env: Env, ctx: Contexto, nombre: string, a: Record<strin
         debo.length ? `Lo que debemos (${usd(debo.reduce((s, d) => s + d.saldo, 0))}):\n${debo.map(linea).join('\n')}` : '',
         meDeben.length ? `Lo que nos deben (${usd(meDeben.reduce((s, d) => s + d.saldo, 0))}):\n${meDeben.map(linea).join('\n')}` : '',
       ].filter(Boolean).join('\n\n');
+    }
+
+    case 'ajustar_saldo': {
+      const saldos = (a.saldos ?? {}) as Record<string, unknown>;
+      const porLibro: Record<string, number> = {};
+      for (const [nombreL, v] of Object.entries(saldos)) {
+        porLibro[libroDe(cat, nombreL, true).id] = aCentavos(v, `saldo de ${nombreL}`);
+      }
+      const hechos = await ajustarSaldos(env, ctx, porLibro);
+      return [
+        `Listo: saldo de hoy anotado. Desde ahora "en el banco" parte de ahí.`,
+        ...hechos.map((h) => `- ${nombreLibro(h.libroId)}: ${usd(h.saldo)}${h.antes !== null ? ` (la app estimaba ${usd(h.antes)}, diferencia ${h.saldo - h.antes >= 0 ? '+' : ''}${usd(h.saldo - h.antes)})` : ''}`),
+      ].join('\n');
     }
 
     case 'cerrar_mes': {

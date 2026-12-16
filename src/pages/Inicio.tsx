@@ -10,13 +10,14 @@
 import { useMemo, useState } from 'react';
 import { hoyPanama, nombreMes, periodoDe, quincenaDe, fechaCorta } from '@shared/quincena';
 import { parseMonto, montoPlano } from '@shared/money';
-import type { FilaResumen, Movimiento, Pago } from '@shared/tipos';
+import type { AjusteSaldo, FilaResumen, Movimiento, Pago } from '@shared/tipos';
 import { post } from '../api/client.ts';
 import { useApp, useDatos } from '../store/app.tsx';
 import {
   Cargando, ChipsLibro, Dinero, ErrorCarga, FilaMovimiento, PuntoLibro, Seccion, Segmentado, SelectorMes, Variacion, dinero,
 } from '../components/comunes.tsx';
 import { Boton, Campo, Hoja, Icono, Tarjeta } from '../components/ui/base.tsx';
+import { HojaSaldo } from '../components/HojaSaldo.tsx';
 import { cn, mayusculaInicial, vibrar } from '../lib/utils.ts';
 
 interface DatosInicio {
@@ -29,6 +30,7 @@ interface DatosInicio {
   recientes: Movimiento[];
   repetidos: { libroId: string; categoriaId: string | null; nota: string; monto: number }[];
   anteriorSinCerrar: string | null;
+  ajustes: AjusteSaldo[];
 }
 
 export function Inicio({ alEditar, alIr }: {
@@ -73,6 +75,14 @@ function Contenido({ d, libroActivo, alEditar, alIr, nombreLibro }: {
   const conCapital = filas.filter((f) => f.capital !== null);
   const capital = conCapital.reduce((s, f) => s + (f.capital ?? 0), 0);
   const estimado = conCapital.some((f) => f.capitalEstimado);
+  // Ajustar el saldo: el dueño, en el mes de hoy y si no está cerrado.
+  const hoy = hoyPanama();
+  const puedeAjustar = esDueno && d.periodo === periodoDe(hoy) && !d.cerrado;
+  const [ajustando, setAjustando] = useState(false);
+  const librosSaldo = d.filas.map((f) => libro(f.libroId)).filter((l) => l && !l.archivado)
+    .filter((l) => !libroActivo || l!.id === libroActivo) as NonNullable<ReturnType<typeof libro>>[];
+  const pendientesHastaHoy = delLibro([...d.atrasados, ...d.pagos])
+    .filter((p) => p.estado === 'pendiente' && p.fecha <= hoy);
 
   return (
     <>
@@ -103,12 +113,27 @@ function Contenido({ d, libroActivo, alEditar, alIr, nombreLibro }: {
             {plan.g > 0 && <p className="t-nota txt-3">de {dinero(plan.g)} planeado</p>}
           </div>
         </div>
-        {conCapital.length > 0 && (
-          <p className="t-fila txt-2 mt-3 flex items-center gap-1.5">
+        {(conCapital.length > 0 || puedeAjustar) && (
+          <div className="t-fila txt-2 mt-3 flex items-center gap-1.5 min-h-9">
             <Icono nombre="landmark" size={15} className="txt-3" />
-            En el banco: <Dinero c={capital} className="font-semibold txt" />
-            {estimado && <span className="t-nota txt-3">(estimado)</span>}
-          </p>
+            {conCapital.length > 0 ? (
+              <>
+                En el banco: <Dinero c={capital} className="font-semibold txt" />
+                {estimado && <span className="t-nota txt-3">(estimado)</span>}
+              </>
+            ) : (
+              <span>¿Cuánto hay en el banco?</span>
+            )}
+            {puedeAjustar && (
+              <button
+                type="button"
+                onClick={() => setAjustando(true)}
+                className="ml-auto t-nota font-semibold text-marca-600 dark:text-marca-500 min-h-9 px-1 active:opacity-60"
+              >
+                Ajustar
+              </button>
+            )}
+          </div>
         )}
 
         {/* Todos los libros: una fila por libro, para tocar y filtrar */}
@@ -132,6 +157,17 @@ function Contenido({ d, libroActivo, alEditar, alIr, nombreLibro }: {
           </div>
         )}
       </Tarjeta>
+
+      {puedeAjustar && (
+        <HojaSaldo
+          abierta={ajustando}
+          alCerrar={() => setAjustando(false)}
+          libros={librosSaldo}
+          filas={d.filas}
+          ajustes={d.ajustes ?? []}
+          pendientes={pendientesHastaHoy}
+        />
+      )}
 
       {/* Avisos */}
       {esDueno && d.anteriorSinCerrar && (

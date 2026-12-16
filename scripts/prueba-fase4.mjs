@@ -63,8 +63,8 @@ comprobar(init.result.capabilities.tools && init.result.serverInfo.name === 'ges
 const notif = await c.enviar({ jsonrpc: '2.0', method: 'notifications/initialized' });
 igual(notif.status, 202, 'la notificación initialized recibe 202');
 const lista = (await c.pedir('tools/list')).result.tools.map((t) => t.name);
-igual(lista.sort(), ['agregar_recurrente', 'buscar_movimientos', 'cerrar_mes', 'deudas', 'marcar_pagado', 'pagos_pendientes',
-  'registrar_movimiento', 'ver_libros', 'ver_resumen'], 'Juan ve las 9 herramientas');
+igual(lista.sort(), ['agregar_recurrente', 'ajustar_saldo', 'buscar_movimientos', 'cerrar_mes', 'deudas', 'marcar_pagado',
+  'pagos_pendientes', 'registrar_movimiento', 'ver_libros', 'ver_resumen'], 'Juan ve las 10 herramientas');
 igual((await c.pedir('ping')).result, {}, 'ping');
 
 console.log('\n3. Desde Claude: registrar un gasto y pedir el resumen');
