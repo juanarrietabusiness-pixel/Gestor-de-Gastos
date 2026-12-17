@@ -1,15 +1,18 @@
 /**
- * Registrar un gasto o ingreso en tres toques: monto, libro, categoría.
+ * Registrar un gasto o ingreso en tres toques: monto, cuenta, categoría.
  *
  * Al tocar la categoría se guarda solo (con "Deshacer" en el aviso). Si se
  * abren los detalles —fecha, cliente, método, nota, foto— aparece el botón
  * Guardar y tocar la categoría solo la elige.
+ *
+ * "Mover" pasa plata de una cuenta a otra (al ahorro, por ejemplo). No es
+ * gasto ni ingreso: baja en una cuenta y sube en la otra.
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { parseMonto, montoPlano } from '@shared/money';
 import { hoyPanama } from '@shared/quincena';
-import { GRUPOS_GASTO, METODOS, type Metodo, type Movimiento, type Tipo } from '@shared/tipos';
+import { GRUPOS_GASTO, METODOS, type Metodo, type Movimiento, type Tipo, type Traspaso } from '@shared/tipos';
 import { api, del, post, put } from '../api/client.ts';
 import { useApp } from '../store/app.tsx';
 import { useConfirmar } from './ui/confirmar.tsx';
@@ -18,9 +21,11 @@ import { Chip, ChipsLibro, Segmentado, dinero } from './comunes.tsx';
 import { comprimirFoto } from '../lib/foto.ts';
 import { cn, vibrar } from '../lib/utils.ts';
 
+type Modo = Tipo | 'mover';
+
 export interface Prellenado {
   libroId?: string;
-  tipo?: Tipo;
+  tipo?: Modo;
   categoriaId?: string;
   monto?: number;
   nota?: string;
@@ -34,16 +39,20 @@ function ultimoLibro(): string | null {
   try { return localStorage.getItem('gg:ultimoLibro'); } catch { return null; }
 }
 
-export function Registro({ abierto, alCerrar, editando, prellenado }: {
+export function Registro({ abierto, alCerrar, editando, editandoTraspaso, prellenado }: {
   abierto: boolean;
   alCerrar: () => void;
   editando?: Movimiento | null;
+  editandoTraspaso?: Traspaso | null;
   prellenado?: Prellenado | null;
 }) {
-  const { libros, libroActivo, base, categoria, avisar, tocar, esDueno } = useApp();
+  const { libros, libro, libroActivo, base, categoria, avisar, tocar, esDueno } = useApp();
   const confirmar = useConfirmar();
 
-  const [tipo, setTipo] = useState<Tipo>('gasto');
+  const [modo, setModo] = useState<Modo>('gasto');
+  const tipo: Tipo = modo === 'ingreso' ? 'ingreso' : 'gasto';
+  const mover = modo === 'mover';
+  const [haciaId, setHaciaId] = useState('');
   const [texto, setTexto] = useState('');
   const [libroId, setLibroId] = useState<string>('');
   const [categoriaId, setCategoriaId] = useState<string | null>(null);
@@ -60,25 +69,32 @@ export function Registro({ abierto, alCerrar, editando, prellenado }: {
   // Al abrir, se cargan los datos (de lo que se edita, de lo prellenado o de cero).
   useEffect(() => {
     if (!abierto) return;
-    const libroInicial = editando?.libroId ?? prellenado?.libroId ?? libroActivo
+    const t = editandoTraspaso;
+    const libroInicial = t?.desdeLibroId ?? editando?.libroId ?? prellenado?.libroId ?? libroActivo
       ?? (libros.some((l) => l.id === ultimoLibro()) ? ultimoLibro() : null) ?? libros[0]?.id ?? '';
-    setTipo(editando?.tipo ?? prellenado?.tipo ?? 'gasto');
-    setTexto(editando ? montoPlano(editando.monto) : prellenado?.monto ? montoPlano(prellenado.monto) : '');
+    setModo(t ? 'mover' : editando?.tipo ?? prellenado?.tipo ?? 'gasto');
+    setHaciaId(t?.haciaLibroId ?? '');
+    const montoInicial = t?.monto ?? editando?.monto ?? prellenado?.monto;
+    setTexto(montoInicial ? montoPlano(montoInicial) : '');
     setLibroId(libroInicial);
     setCategoriaId(editando?.categoriaId ?? prellenado?.categoriaId ?? null);
-    setFecha(editando?.fecha ?? hoyPanama());
+    setFecha(t?.fecha ?? editando?.fecha ?? hoyPanama());
     setFuenteId(editando?.fuenteId ?? null);
     setMetodo(editando?.metodo ?? null);
-    setNota(editando?.nota ?? prellenado?.nota ?? '');
+    setNota(t?.nota ?? editando?.nota ?? prellenado?.nota ?? '');
     setReciboId(editando?.reciboId ?? null);
     setDetalles(Boolean(editando || prellenado?.nota));
     setGuardando(false);
     // El teclado numérico se abre solo, salvo al editar.
-    if (!editando) setTimeout(() => montoRef.current?.focus(), 120);
+    if (!editando && !t) setTimeout(() => montoRef.current?.focus(), 120);
   }, [abierto]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const monto = parseMonto(texto) ?? 0;
-  const soloLectura = Boolean(editando && !esDueno && editando.creadoPor !== base?.yo.id);
+  const ajeno = editando?.creadoPor ?? editandoTraspaso?.creadoPor;
+  // Un traspaso con una cuenta que la persona no ve tampoco se puede cambiar.
+  const sinVer = Boolean(editandoTraspaso && (!libro(editandoTraspaso.desdeLibroId) || !libro(editandoTraspaso.haciaLibroId)));
+  const soloLectura = sinVer || Boolean((editando || editandoTraspaso) && !esDueno && ajeno !== base?.yo.id);
+  const editandoAlgo = Boolean(editando || editandoTraspaso);
 
   const categorias = useMemo(() => {
     const orden = (g: string) => {
@@ -92,11 +108,49 @@ export function Registro({ abierto, alCerrar, editando, prellenado }: {
 
   const fuentes = (base?.fuentes ?? []).filter((f) => f.libroId === libroId && !f.archivado);
 
-  // Si cambia el libro o el tipo y la categoría ya no corresponde, se suelta.
+  // Si cambia la cuenta o el tipo y la categoría ya no corresponde, se suelta.
   useEffect(() => {
     if (categoriaId && !categorias.some((c) => c.id === categoriaId)) setCategoriaId(null);
     if (fuenteId && !fuentes.some((f) => f.id === fuenteId)) setFuenteId(null);
+    if (haciaId === libroId) setHaciaId('');
   }, [libroId, tipo]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function guardarTraspaso() {
+    if (soloLectura || guardando) return;
+    if (monto <= 0) {
+      avisar('Escribe el monto primero', 'error');
+      montoRef.current?.focus();
+      return;
+    }
+    if (!haciaId) {
+      avisar('Elige a qué cuenta va la plata', 'error');
+      return;
+    }
+    setGuardando(true);
+    const datos = { desdeLibroId: libroId, haciaLibroId: haciaId, monto, fecha, nota: nota.trim() || null };
+    try {
+      if (editandoTraspaso) {
+        await put(`/api/traspasos/${editandoTraspaso.id}`, datos);
+        avisar('Cambios guardados');
+      } else {
+        const { traspaso } = await post<{ traspaso: Traspaso }>('/api/traspasos', datos);
+        avisar(
+          `Moviste ${dinero(monto)} de ${libro(libroId)?.nombre ?? ''} a ${libro(haciaId)?.nombre ?? ''}`,
+          'ok',
+          async () => {
+            await del(`/api/traspasos/${traspaso.id}`).catch(() => {});
+            tocar();
+          },
+        );
+      }
+      vibrar();
+      tocar();
+      alCerrar();
+    } catch (e) {
+      avisar(e instanceof Error ? e.message : 'No se pudo guardar', 'error');
+      setGuardando(false);
+    }
+  }
 
   async function guardar(catId: string | null) {
     if (soloLectura || guardando) return;
@@ -146,7 +200,28 @@ export function Registro({ abierto, alCerrar, editando, prellenado }: {
     void guardar(id);
   }
 
+  async function borrarTraspaso() {
+    const t = editandoTraspaso;
+    if (!t) return;
+    const ok = await confirmar({
+      titulo: '¿Borrar esta plata movida?',
+      detalle: `${dinero(t.monto)} vuelven a ${libro(t.desdeLibroId)?.nombre ?? 'la cuenta de donde salieron'}.${t.pagoId ? ' El pago fijo vuelve a quedar pendiente.' : ''}`,
+      confirmar: 'Borrar',
+      destructivo: true,
+    });
+    if (ok !== true) return;
+    try {
+      await del(`/api/traspasos/${t.id}`);
+      avisar('Borrado');
+      tocar();
+      alCerrar();
+    } catch (e) {
+      avisar(e instanceof Error ? e.message : 'No se pudo borrar', 'error');
+    }
+  }
+
   async function borrar() {
+    if (editandoTraspaso) return borrarTraspaso();
     if (!editando) return;
     const ok = await confirmar({
       titulo: '¿Borrar este movimiento?',
@@ -179,8 +254,13 @@ export function Registro({ abierto, alCerrar, editando, prellenado }: {
     }
   }
 
-  const titulo = editando ? (soloLectura ? 'Movimiento' : 'Editar') : tipo === 'gasto' ? 'Nuevo gasto' : 'Nuevo ingreso';
-  const conBoton = Boolean(editando) || detalles;
+  const titulo = editandoTraspaso ? (soloLectura ? 'Plata movida' : 'Editar plata movida')
+    : editando ? (soloLectura ? 'Movimiento' : 'Editar')
+    : mover ? 'Mover plata' : tipo === 'gasto' ? 'Nuevo gasto' : 'Nuevo ingreso';
+  const conBoton = editandoAlgo || detalles || mover;
+  // Mover pide al menos dos cuentas; al editar un gasto no se convierte en traspaso.
+  const opciones: { valor: Modo; etiqueta: string }[] = [{ valor: 'gasto', etiqueta: 'Gasto' }, { valor: 'ingreso', etiqueta: 'Ingreso' }];
+  if (libros.length > 1 && !editando) opciones.push({ valor: 'mover', etiqueta: 'Mover' });
 
   return (
     <Hoja
@@ -189,29 +269,34 @@ export function Registro({ abierto, alCerrar, editando, prellenado }: {
       titulo={titulo}
       pie={conBoton && !soloLectura ? (
         <div className="flex gap-2">
-          {editando && (
+          {editandoAlgo && (
             <Boton variante="secundario" onClick={borrar} aria-label="Borrar" className="px-3.5">
               <Icono nombre="trash-2" size={18} className="text-red-500" />
             </Boton>
           )}
-          <Boton className="flex-1 min-h-12" disabled={monto <= 0 || guardando} onClick={() => void guardar(categoriaId)}>
-            {guardando ? 'Guardando…' : 'Guardar'}
+          <Boton
+            className="flex-1 min-h-12"
+            disabled={monto <= 0 || guardando || (mover && !haciaId)}
+            onClick={() => void (mover ? guardarTraspaso() : guardar(categoriaId))}
+          >
+            {guardando ? 'Guardando…' : mover && !editandoTraspaso ? 'Mover' : 'Guardar'}
           </Boton>
         </div>
       ) : undefined}
     >
-      <fieldset disabled={soloLectura} className="space-y-5">
+      {/* min-w-0: un fieldset crece hasta el ancho de su fila de fichas si no se le dice. */}
+      <fieldset disabled={soloLectura} className="space-y-5 min-w-0">
         {soloLectura && (
           <p className="t-nota txt-2 superficie-2 rounded-2xl px-3 py-2">
-            Lo registró otra persona. Solo ella o el dueño lo pueden cambiar.
+            {sinVer
+              ? 'Una de las dos cuentas no la tienes a la vista, así que no lo puedes cambiar.'
+              : 'Lo registró otra persona. Solo ella o el dueño lo pueden cambiar.'}
           </p>
         )}
 
-        <Segmentado
-          opciones={[{ valor: 'gasto', etiqueta: 'Gasto' }, { valor: 'ingreso', etiqueta: 'Ingreso' }]}
-          valor={tipo}
-          alCambiar={setTipo}
-        />
+        {!editandoTraspaso && (
+          <Segmentado opciones={opciones} valor={modo} alCambiar={setModo} />
+        )}
 
         {/* 1. Monto */}
         <label className="block text-center">
@@ -231,10 +316,33 @@ export function Registro({ abierto, alCerrar, editando, prellenado }: {
           </div>
         </label>
 
-        {/* 2. Libro */}
+        {mover && (
+          <div className="space-y-4">
+            <div>
+              <p className="t-nota font-medium txt-2 mb-1.5 px-1">Sale de</p>
+              <ChipsLibro valor={libroId} alCambiar={(id) => id && setLibroId(id)} conTodos={false} />
+            </div>
+            <div className="flex justify-center txt-3" aria-hidden>
+              <Icono nombre="arrow-down" size={20} />
+            </div>
+            <div>
+              <p className="t-nota font-medium txt-2 mb-1.5 px-1">Va a</p>
+              <ChipsLibro valor={haciaId || null} alCambiar={(id) => id && setHaciaId(id)} conTodos={false} excluir={libroId} />
+            </div>
+            <p className="t-nota txt-3 superficie-2 rounded-2xl px-3 py-2 flex gap-2">
+              <Icono nombre="info" size={15} className="shrink-0 mt-0.5" />
+              No cuenta como gasto ni como ganancia: solo baja en una cuenta y sube en la otra.
+            </p>
+            <Campo etiqueta="Fecha" type="date" value={fecha} onChange={(e) => setFecha(e.target.value || hoyPanama())} />
+            <Campo etiqueta="Nota" value={nota} onChange={(e) => setNota(e.target.value)} placeholder="Ej.: ahorro de la quincena" maxLength={300} />
+          </div>
+        )}
+
+        {!mover && <>
+        {/* 2. Cuenta */}
         {libros.length > 1 && (
           <div>
-            <p className="t-nota font-medium txt-2 mb-1.5 px-1">Libro</p>
+            <p className="t-nota font-medium txt-2 mb-1.5 px-1">Cuenta</p>
             <ChipsLibro valor={libroId} alCambiar={(id) => id && setLibroId(id)} conTodos={false} />
           </div>
         )}
@@ -262,7 +370,7 @@ export function Registro({ abierto, alCerrar, editando, prellenado }: {
             ))}
           </div>
           {categorias.length === 0 && (
-            <p className="t-nota txt-3 px-1">Este libro no tiene categorías de {tipo}. Agrégalas en Más → Libros y categorías.</p>
+            <p className="t-nota txt-3 px-1">Esta cuenta no tiene categorías de {tipo}. Agrégalas en Más → Cuentas y categorías.</p>
           )}
         </div>
 
@@ -333,6 +441,7 @@ export function Registro({ abierto, alCerrar, editando, prellenado }: {
             </div>
           </div>
         )}
+        </>}
       </fieldset>
     </Hoja>
   );

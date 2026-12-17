@@ -5,7 +5,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Movimiento } from '@shared/tipos';
+import type { Movimiento, Traspaso } from '@shared/tipos';
 import { hoyPanama, moverMes, periodoDe } from '@shared/quincena';
 import { useApp } from './store/app.tsx';
 import { Marco, type Pantalla } from './components/Marco.tsx';
@@ -73,7 +73,9 @@ export default function App() {
 
 function Dentro() {
   const [lugar, setLugar] = useState<Lugar>({ pantalla: 'inicio', seccion: null });
-  const [registro, setRegistro] = useState<{ editando: Movimiento | null; prellenado: Prellenado | null } | null>(null);
+  const [registro, setRegistro] = useState<{
+    editando: Movimiento | null; traspaso?: Traspaso | null; prellenado: Prellenado | null;
+  } | null>(null);
   const [cierrePedido, setCierrePedido] = useState(false);
   const [nuevaCuenta, setNuevaCuenta] = useState(false);
   const { setPeriodo, setLibroActivo } = useApp();
@@ -103,6 +105,7 @@ function Dentro() {
   const volverAMas = () => (history.state?.seccion ? history.back() : ir({ pantalla: 'mas', seccion: null }));
   const abrirSeccion = (s: Seccion) => ir({ pantalla: 'mas', seccion: s });
   const editar = (m: Movimiento) => setRegistro({ editando: m, prellenado: null });
+  const editarTraspaso = (t: Traspaso) => setRegistro({ editando: null, traspaso: t, prellenado: null });
 
   const irDesdeInicio = (destino: 'movimientos' | 'resumen' | 'cierre' | 'pagos') => {
     if (destino === 'pagos') return abrirSeccion('pagos');
@@ -115,8 +118,8 @@ function Dentro() {
   };
 
   let contenido;
-  if (lugar.pantalla === 'inicio') contenido = <Inicio alEditar={editar} alIr={irDesdeInicio} alNuevaCuenta={() => setNuevaCuenta(true)} />;
-  else if (lugar.pantalla === 'movimientos') contenido = <Movimientos alEditar={editar} />;
+  if (lugar.pantalla === 'inicio') contenido = <Inicio alEditar={editar} alEditarTraspaso={editarTraspaso} alIr={irDesdeInicio} alNuevaCuenta={() => setNuevaCuenta(true)} />;
+  else if (lugar.pantalla === 'movimientos') contenido = <Movimientos alEditar={editar} alEditarTraspaso={editarTraspaso} />;
   else if (lugar.pantalla === 'resumen') {
     contenido = (
       <Resumen
@@ -158,6 +161,7 @@ function Dentro() {
         abierto={registro !== null}
         alCerrar={() => setRegistro(null)}
         editando={registro?.editando ?? null}
+        editandoTraspaso={registro?.traspaso ?? null}
         prellenado={registro?.prellenado ?? null}
       />
     </>

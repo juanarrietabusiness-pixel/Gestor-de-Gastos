@@ -1,36 +1,41 @@
 # Gestor de gastos
 
-La plata de Juan y su esposa en una sola app, en el teléfono: **tres libros**
-—Juancito Ads (la agencia), Baby Caleb (la tienda de pañales) y Hogar—, con
-vista por mes, por año, por libro y todo junto. Corre sobre Cloudflare, sin
+La plata de Juan y su esposa en una sola app, en el teléfono: **sus cuentas**
+—Juancito Ads (la agencia), Baby Caleb (la tienda de pañales), Hogar y las que
+creen aparte, como una de ahorro—, con vista por mes, por año, por cuenta y
+todo junto. Corre sobre Cloudflare, sin
 Google ni servicios de terceros.
 
-- **Registrar en tres toques.** Botón +, monto, libro, categoría. Listo.
+- **Registrar en tres toques.** Botón +, monto, cuenta, categoría. Listo.
+- **Mover plata entre cuentas.** Botón + → *Mover*: baja en una cuenta y sube
+  en la otra (al ahorro, por ejemplo). No es gasto ni ingreso, así que no toca
+  la ganancia. Un pago fijo como *Ahorro empresa* puede marcarse para ir a otra
+  cuenta: al tocar *Listo* la plata se mueve en vez de gastarse.
 - **Pagos fijos.** Mensuales, por quincena (el 15 y el 30) o anuales. Cada mes
   aparecen como pendientes; al tocar *Listo* se vuelven movimiento.
   *Esta quincena* muestra lo que falta pagar y cobrar.
-- **Cierre de mes.** Se anota el saldo real del banco de cada libro, la app
+- **Cierre de mes.** Se anota el saldo real del banco de cada cuenta, la app
   calcula el diezmo (12 %) y la generosidad (1 %), congela el mes y abre el
   siguiente. Solo Juan reabre.
-- **Resumen.** Ingresos, gastos, ganancia y capital por libro; cambio contra el
+- **Resumen.** Ingresos, gastos, ganancia y capital por cuenta; cambio contra el
   mes anterior; *a dónde va cada dólar*; el año completo.
 - **Ajustar saldo de hoy.** En Inicio, junto a *En el banco*, Juan anota lo que
-  dice el banco de cada libro sin cerrar el mes, y el estimado parte de ahí.
+  dice el banco de cada cuenta sin cerrar el mes, y el estimado parte de ahí.
 - **Deudas** con abonos, **ingresos esperados** y **renta**: Excel anual por
-  libro con lo deducible y si tiene foto del recibo, para el contador.
-- **Dos personas, cada una con su permiso.** La esposa ve y registra en Baby
-  Caleb y Hogar; no ve Juancito Ads, no borra lo que cargó otro ni cierra
-  meses. Todo queda en la bitácora.
+  cuenta con lo deducible y si tiene foto del recibo, para el contador.
+- **Dos personas, cada una con su permiso.** Juan elige qué cuentas ve y
+  registra su esposa (las cuentas nuevas las ven los dos); ella no borra lo que
+  cargó otro ni cierra meses. Todo queda en la bitácora.
 - **En vivo.** Lo que carga uno aparece en el teléfono del otro sin refrescar.
 - **Desde Claude.** Un servidor MCP con una clave por persona: registrar,
-  consultar el resumen, marcar pagos, buscar movimientos, y cambiar o
-  cancelar pagos fijos y clientes.
+  mover plata entre cuentas, consultar el resumen, marcar pagos, buscar
+  movimientos, y cambiar o cancelar pagos fijos y clientes.
 - **Instalable.** PWA: se agrega a la pantalla de inicio y abre como app.
 
 El código nació del gestor de Abrinay
 ([abrinay1997-stack/Gestor-de-Gastor](https://github.com/abrinay1997-stack/Gestor-de-Gastor)),
-usado con su permiso, y se rehízo para estos tres libros. Sus datos no vienen
-con él. Los libros, categorías y pagos fijos salen de la planilla de Juan
+usado con su permiso, y se rehízo para estas cuentas. Sus datos no vienen
+con él. Las cuentas, categorías y pagos fijos salen de la planilla de Juan
 (`worker/plantilla.ts`), y los cierres de agosto, octubre y noviembre de 2026
 vienen importados del Excel.
 
@@ -49,11 +54,11 @@ URL: https://gestor-de-gastos.juanarrietabusiness.workers.dev
 
 ```
 shared/      Lo que usan cliente y servidor: tipos, quincenas, dinero, Excel
-worker/      API, acceso por rol, plantilla de los libros, MCP, cron
+worker/      API, acceso por rol, plantilla de las cuentas, MCP, cron
   routes/      Una ruta por módulo: movimientos, recurrentes, deudas,
                resumen y cierre, renta, consejero
 src/         Interfaz: Inicio, Movimientos, Resumen, Más (y sus secciones)
-migrations/  Esquema de D1 (0014 agrega los libros sin borrar nada viejo)
+migrations/  Esquema de D1 (0014 agrega las cuentas sin borrar nada viejo; 0016, mover plata)
 scripts/     Pruebas de punta a punta de cada fase
 ```
 
@@ -139,9 +144,9 @@ resumen de la corrida te muestra la URL.
 ### Crear el hogar
 
 Entra a la URL. Te pide la `SETUP_KEY`, tu nombre, email y contraseña. Al
-entrar, la app arma sola los tres libros con sus categorías y pagos fijos.
-Después, en **Más → Personas**, le creas la cuenta a tu esposa, eliges qué
-libros ve y le pasas email y contraseña.
+entrar, la app arma sola las tres cuentas con sus categorías y pagos fijos.
+Después, en **Más → Personas**, le creas el usuario a tu esposa, eliges qué
+cuentas ve y le pasas email y contraseña.
 
 ### Instalarla en el telefono
 
@@ -200,7 +205,7 @@ limpia (borrar `.wrangler/state` antes de cada una):
 
 | Prueba | Qué comprueba |
 |---|---|
-| `prueba-fase1.mjs` | Libros, registro rápido y que la esposa no vea lo que no le toca |
+| `prueba-fase1.mjs` | Cuentas, registro rápido y que la esposa no vea lo que no le toca |
 | `prueba-fase2.mjs` | Pagos fijos y quincenas: diciembre da los mismos totales que el Excel |
 | `prueba-fase3.mjs` | Cierre de diciembre: la fila del RESUMEN, diezmo, y enero abierto |
 | `prueba-fase4.mjs` | El MCP: registrar un gasto y pedir el resumen desde Claude |
@@ -208,6 +213,7 @@ limpia (borrar `.wrangler/state` antes de cada una):
 | `prueba-ajuste.mjs` | Ajustar el saldo de hoy: el estimado, los permisos y el cierre |
 | `prueba-pagos-fijos.mjs` | Cambiar, cancelar y renombrar desde Claude, con el caso real de Juancito: sin duplicar lo ya cobrado |
 | `prueba-cuentas.mjs` | Crear cuentas (como la de ahorro): sus categorías, el saldo de hoy, el patrimonio, que la vean los dos y los nombres repetidos |
+| `prueba-traspasos.mjs` | Mover plata: los saldos de las dos cuentas, que no sea gasto ni toque la ganancia, permisos, cambiar y borrar, el pago fijo que va al ahorro (listo y deshacer), mes cerrado y `mover_plata` desde Claude |
 | `prueba-consejero.mjs` | El consejero contra un Claude de mentira, sin gastar |
 
 ```bash
@@ -271,11 +277,14 @@ versión anterior queda intacto en la base.
 
 En **Más → Claude** cada persona crea su clave (se muestra una sola vez) y la
 pega en Claude como conector, con la URL `…/mcp/<clave>`. Herramientas:
-registrar movimiento, ver resumen, ver libros, pagos pendientes, marcar
+registrar movimiento, mover plata entre cuentas, ver resumen, ver cuentas
+(`ver_libros`), pagos pendientes, marcar
 pagado, ver pagos fijos, agregar pago fijo, cambiar o cancelar un pago fijo,
 agregar cliente, renombrar o archivar cliente, buscar movimientos, deudas, y
 —solo Juan— ajustar el saldo de hoy y cerrar mes. Cada clave ve lo mismo que
 su dueño en la app, y lo que se registra queda a su nombre en la bitácora.
+Los nombres de las herramientas y el parámetro `libro` siguen igual que antes
+para no romper lo que ya está conectado; las descripciones dicen «cuenta».
 
 Cambiar un pago fijo vale desde el mes en curso: lo pendiente se rehace con
 los datos nuevos y lo ya pagado o cobrado se queda. Si pasa de "por quincena"
@@ -287,10 +296,10 @@ también renombra sus pagos fijos que se llamaban igual.
 
 **Más → Consejero** le pregunta a Claude sobre tu plata, en vivo. Lo que lo
 hace útil no es el modelo: es que el Worker le manda **tus números ya
-calculados** —los tres últimos meses por libro, lo pendiente y las deudas, con
+calculados** —los tres últimos meses por cuenta, lo pendiente y las deudas, con
 las mismas funciones que dibujan el Resumen—, así que «¿Baby Caleb da o lo
 estamos financiando?» se responde con tus montos. Cada persona solo le pasa
-los libros que ve. Cuando una pregunta necesita el detalle, tiene una herramienta para
+las cuentas que ve. Cuando una pregunta necesita el detalle, tiene una herramienta para
 buscar movimientos en la base; no inventa el detalle a partir de los totales.
 
 Para encenderlo hace falta una clave de la API de Claude, cargada **una sola
@@ -326,4 +335,4 @@ API de Anthropic. Sin la clave, esa llamada no existe. Nada se manda a la DGI.
 La app no se puede indexar y no tiene registro público: las únicas dos cuentas
 son las que creas tú.
 
-Desde **Más → Renta** te llevas el Excel de cada libro cuando quieras.
+Desde **Más → Renta** te llevas el Excel de cada cuenta cuando quieras.

@@ -76,10 +76,10 @@ export function Claude({ alVolver }: { alVolver: () => void }) {
           <p className="t-fila font-semibold txt mb-1">Cómo pegarlo</p>
           <ol className="t-fila txt-2 space-y-1.5 list-decimal pl-5">
             <li>En Claude (web o app): <strong className="txt">Configuración → Conectores → Agregar conector personalizado</strong>.</li>
-            <li>Nombre: <strong className="txt">Nuestros libros</strong>. URL: pega el enlace. Guarda.</li>
+            <li>Nombre: <strong className="txt">Nuestras cuentas</strong>. URL: pega el enlace. Guarda.</li>
             <li>En un chat nuevo, activa el conector y escribe «¿cómo vamos este mes?».</li>
           </ol>
-          <p className="t-nota txt-3 mt-3">En Claude Code: <span className="font-mono">claude mcp add --transport http libros &lt;enlace&gt;</span></p>
+          <p className="t-nota txt-3 mt-3">En Claude Code: <span className="font-mono">claude mcp add --transport http cuentas &lt;enlace&gt;</span></p>
           <Boton variante="secundario" className="w-full mt-4" onClick={() => setNueva(null)}>Listo, ya lo copié</Boton>
         </Tarjeta>
       ) : (

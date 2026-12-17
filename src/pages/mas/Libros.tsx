@@ -1,6 +1,6 @@
 /**
- * Libros y categorías: las categorías de cada libro (por grupo y con su marca
- * de deducible), los clientes o productos, y el diezmo de cada libro.
+ * Cuentas y categorías: las categorías de cada cuenta (por grupo y con su marca
+ * de deducible), los clientes o productos, y el diezmo de cada cuenta.
  */
 
 import { useState } from 'react';
@@ -33,7 +33,7 @@ export function Libros({ alVolver, alNuevaCuenta }: { alVolver: () => void; alNu
   return (
     <div>
       <Subencabezado
-        titulo="Libros y categorías"
+        titulo="Cuentas y categorías"
         alVolver={alVolver}
         accion={esDueno ? <Boton className="min-h-9 px-3" onClick={alNuevaCuenta}><Icono nombre="plus" size={16} /> Nueva cuenta</Boton> : undefined}
       />
@@ -254,7 +254,7 @@ function EditorLibro({ libro, alCerrar }: { libro: Libro; alCerrar: () => void }
         archivado: libro.archivado,
       });
       await recargarBase();
-      avisar('Libro guardado');
+      avisar('Cuenta guardada');
       alCerrar();
     } catch (e) {
       avisar(e instanceof Error ? e.message : 'No se pudo guardar', 'error');

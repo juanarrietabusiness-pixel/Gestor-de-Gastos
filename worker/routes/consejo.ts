@@ -2,7 +2,7 @@
  * El consejero: preguntarle a Claude sobre esta plata, en vivo.
  *
  * La idea que lo justifica: la app ya sabe todo —cuanto entró, en qué se fue,
- * si cada libro da, qué falta pagar— pero no sabe QUE HACER con eso. Esto
+ * si cada cuenta da, qué falta pagar— pero no sabe QUE HACER con eso. Esto
  * pone ese criterio encima de los numeros propios, no de numeros genericos.
  *
  * Como esta armado, y por que asi:
@@ -48,8 +48,9 @@ const MAX_VUELTAS = 4;
 const MAX_MENSAJES = 40;
 
 const INSTRUCCIONES = `Eres el consejero financiero de Juan y su esposa. Llevan
-tres libros en la misma app: Juancito Ads (su agencia), Baby Caleb (una tienda
-de pañales) y Hogar. Los nombres y los números están en el contexto.
+sus cuentas en la misma app: Juancito Ads (su agencia), Baby Caleb (una tienda
+de pañales), Hogar y las que creen aparte, como una de ahorro. Los nombres y
+los números están en el contexto.
 
 COMO RESPONDER
 
@@ -61,9 +62,13 @@ COMO RESPONDER
 
 QUE HAY EN LA APP
 
-- MOVIMIENTOS: cada ingreso o gasto, con libro, categoría, cliente o producto,
+- MOVIMIENTOS: cada ingreso o gasto, con cuenta, categoría, cliente o producto,
   método de pago, nota y foto del recibo. Se registran con el botón + en tres
-  toques: monto, libro, categoría.
+  toques: monto, cuenta, categoría.
+- MOVER PLATA: pasar plata de una cuenta a otra (por ejemplo, al ahorro), con
+  el botón + → Mover. No es gasto ni ingreso: no cambia la ganancia, solo baja
+  el saldo de una cuenta y sube el de otra. Un pago fijo también puede ir a
+  otra cuenta: al tocar "Listo" la plata se mueve en vez de gastarse.
 - CATEGORIAS por grupo: Gastos fijos, Membresías, Gastos variables, Otros
   gastos y El Señor (diezmo 12 %, Metanoia, generosidad 1 %). Cada una puede
   ser deducible para la renta.
@@ -72,9 +77,9 @@ QUE HAY EN LA APP
   cobros fijos (clientes de Juancito, ventas, pagos al hogar) funcionan igual.
 - DEUDAS: lo que deben y lo que les deben, con abonos.
 - RESUMEN y CIERRE DE MES: ingresos, gastos, ganancia y capital en banco por
-  libro; al cerrar se anota el saldo real del banco y se calculan diezmo y
-  generosidad. Sin cerrar, el dueño puede "ajustar el saldo de hoy" de un
-  libro para que el estimado parta del número real del banco.
+  cuenta; al cerrar se anota el saldo real del banco y se calculan diezmo y
+  generosidad. Sin cerrar, el dueño puede "ajustar el saldo de hoy" de una
+  cuenta para que el estimado parta del número real del banco.
 - RENTA: gastos deducibles con recibo y Excel para el contador.
 
 Si recomiendas algo, dilo con el nombre que tiene en la app ("agrégalo como
@@ -90,11 +95,13 @@ COMO LEER LOS NUMEROS
 - El capital marcado como estimado sale de lo último que se anotó del banco
   (un cierre o un "ajustar saldo de hoy") más lo que pasó después; el de un
   mes cerrado es el saldo real del banco.
-- Los libros no se tapan entre sí: si uno pierde, dilo por su nombre.
+- Las cuentas no se tapan entre sí: si una pierde, dilo por su nombre.
+- "traspasos" es lo que se movió entre cuentas en el mes (+ entró, − salió):
+  ya está en el capital, pero no es ingreso ni gasto.
 
 CRITERIO
 
-1. Que cada libro cubra sus pagos fijos del mes.
+1. Que cada cuenta cubra sus pagos fijos del mes.
 2. Un colchón de tres a seis meses de gastos fijos antes de invertir.
 3. Deuda cara antes que inversión.
 4. Los impuestos de un negocio son plata ajena: apártalos.
@@ -118,7 +125,7 @@ const HERRAMIENTA: Anthropic.Tool = {
     properties: {
       libro: {
         type: 'string',
-        description: 'Nombre del libro, tal como figura en el contexto.',
+        description: 'Nombre de la cuenta, tal como figura en el contexto.',
       },
       texto: { type: 'string', description: 'Texto a buscar en la nota, la categoría o el cliente.' },
       desde: { type: 'string', description: 'Mes inicial YYYY-MM, inclusive.' },
@@ -144,7 +151,7 @@ async function buscarMovimientos(env: Env, ctx: Contexto, args: Record<string, u
   const pedido = typeof args.libro === 'string' ? args.libro.toLowerCase().trim() : null;
   const libro = pedido ? libros.results.find((l) => l.nombre.toLowerCase() === pedido) : undefined;
   if (pedido && !libro) {
-    return `No existe el libro "${String(args.libro)}". Los que hay: ${libros.results.map((l) => l.nombre).join(', ')}.`;
+    return `No existe la cuenta "${String(args.libro)}". Las que hay: ${libros.results.map((l) => l.nombre).join(', ')}.`;
   }
   const mes = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}$/.test(v) ? v : null);
   const desde = mes(args.desde);
@@ -292,7 +299,7 @@ export async function preguntar(
         if (respuesta.stop_reason === 'refusal') {
           await escritor.write(codificar.encode(
             'No puedo responder eso. Pregúntalo de otra forma, o pregúntame '
-            + 'algo sobre los números de estos libros.',
+            + 'algo sobre los números de estas cuentas.',
           ));
           break;
         }

@@ -23,6 +23,7 @@ import {
 import { cambiarFuente, nuevaFuente } from './routes/libros.ts';
 import { listarDeudas } from './routes/deudas.ts';
 import { cerrarMes, resumenMes } from './routes/resumen.ts';
+import { crearTraspaso } from './routes/traspasos.ts';
 import { ajustarSaldos } from './routes/ajustes.ts';
 
 const VERSIONES = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -68,19 +69,19 @@ interface Herramienta {
 }
 
 const MES = { type: 'string', description: 'Mes en formato YYYY-MM. Si no se da, el mes actual.' };
-const LIBRO = { type: 'string', description: 'Nombre del libro: Juancito Ads, Baby Caleb u Hogar.' };
+const LIBRO = { type: 'string', description: 'Nombre de la cuenta: Juancito Ads, Baby Caleb, Hogar u otra que hayan creado (ver_libros las lista).' };
 
 const HERRAMIENTAS: Herramienta[] = [
   {
     name: 'ver_libros',
-    title: 'Ver libros y categorías',
-    description: 'Lista los libros que puedes ver, con sus categorías de gasto e ingreso y sus clientes o productos. Úsala antes de registrar si no sabes el nombre exacto de una categoría.',
+    title: 'Ver cuentas y categorías',
+    description: 'Lista las cuentas que puedes ver, con sus categorías de gasto e ingreso y sus clientes o productos. Úsala antes de registrar si no sabes el nombre exacto de una categoría.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'registrar_movimiento',
     title: 'Registrar un gasto o ingreso',
-    description: 'Registra un gasto o un ingreso en un libro. El monto va en dólares (por ejemplo 12.50).',
+    description: 'Registra un gasto o un ingreso en una cuenta. El monto va en dólares (por ejemplo 12.50).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -97,9 +98,25 @@ const HERRAMIENTAS: Herramienta[] = [
     },
   },
   {
+    name: 'mover_plata',
+    title: 'Mover plata entre cuentas',
+    description: 'Pasa plata de una cuenta a otra (por ejemplo, de Baby Caleb a Ahorro). Baja el saldo de una y sube el de la otra. No cuenta como gasto ni como ingreso, así que no cambia la ganancia de ninguna. El monto va en dólares.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        desde: { ...LIBRO, description: 'Cuenta de donde sale la plata.' },
+        hacia: { ...LIBRO, description: 'Cuenta a donde llega la plata.' },
+        monto: { type: 'number', description: 'Monto en dólares, mayor que cero.' },
+        fecha: { type: 'string', description: 'YYYY-MM-DD. Por defecto, hoy.' },
+        nota: { type: 'string', description: 'Detalle corto, por ejemplo "ahorro de la quincena".' },
+      },
+      required: ['desde', 'hacia', 'monto'],
+    },
+  },
+  {
     name: 'ver_resumen',
     title: 'Ver el resumen del mes',
-    description: 'Ingresos, gastos, ganancia y capital en banco de un mes, por libro y en total, comparado con el mes anterior y con lo planeado.',
+    description: 'Ingresos, gastos, ganancia y capital en banco de un mes, por cuenta y en total, comparado con el mes anterior y con lo planeado.',
     inputSchema: { type: 'object', properties: { mes: MES, libro: LIBRO } },
   },
   {
@@ -140,7 +157,8 @@ const HERRAMIENTAS: Herramienta[] = [
         categoria: { type: 'string' },
         desde: { type: 'string', description: 'Primer mes, YYYY-MM. Por defecto el actual.' },
         hasta: { type: 'string', description: 'Último mes, YYYY-MM. Vacío si no termina.' },
-        cliente: { type: 'string', description: 'Cliente, producto o negocio del libro (ver_libros), si aplica.' },
+        cliente: { type: 'string', description: 'Cliente, producto o negocio de la cuenta (ver_libros), si aplica.' },
+        mover_a: { type: 'string', description: 'Solo si es un pago que en realidad va a otra cuenta (por ejemplo, el ahorro del mes): el nombre de esa cuenta. Así, al marcarlo listo, la plata se mueve y no cuenta como gasto.' },
       },
       required: ['libro', 'nombre', 'monto'],
     },
@@ -148,7 +166,7 @@ const HERRAMIENTAS: Herramienta[] = [
   {
     name: 'ver_pagos_fijos',
     title: 'Ver los pagos y cobros fijos',
-    description: 'Lista los pagos y cobros fijos de cada libro: monto, si va por quincena o una vez al mes, el día y el cliente. Úsala antes de cambiar uno o de agregar otro, para no repetirlo.',
+    description: 'Lista los pagos y cobros fijos de cada cuenta: monto, si va por quincena o una vez al mes, el día y el cliente. Úsala antes de cambiar uno o de agregar otro, para no repetirlo.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -165,16 +183,17 @@ const HERRAMIENTAS: Herramienta[] = [
       type: 'object',
       properties: {
         nombre: { type: 'string', description: 'Nombre actual del pago fijo (ver_pagos_fijos).' },
-        libro: { ...LIBRO, description: 'Libro del pago fijo, si hay dos con el mismo nombre.' },
+        libro: { ...LIBRO, description: 'Cuenta del pago fijo, si hay dos con el mismo nombre.' },
         nuevo_nombre: { type: 'string' },
         monto: { type: 'number', description: 'Total del mes (o del año si es anual), en dólares.' },
         frecuencia: { type: 'string', enum: ['mensual', 'quincenal', 'anual'], description: 'mensual: una vez al mes, el día que diga "dia". quincenal: el monto se parte el 15 y el 30.' },
         dia: { type: 'integer', minimum: 1, maximum: 31, description: 'Día de pago si es mensual o anual (30 = fin de mes).' },
         mes_del_anio: { type: 'integer', minimum: 1, maximum: 12, description: 'Solo si es anual.' },
         categoria: { type: 'string' },
-        cliente: { type: 'string', description: 'Cliente, producto o negocio del libro. Vacío para quitarlo.' },
+        cliente: { type: 'string', description: 'Cliente, producto o negocio de la cuenta. Vacío para quitarlo.' },
         hasta: { type: 'string', description: 'Último mes, YYYY-MM. Vacío si no termina.' },
         activo: { type: 'boolean', description: 'false cancela el pago fijo; true lo reactiva.' },
+        mover_a: { type: 'string', description: 'Cuenta a la que va este pago (por ejemplo, Ahorro): al marcarlo listo, la plata se mueve a esa cuenta y no cuenta como gasto. Vacío para que vuelva a ser un gasto normal.' },
       },
       required: ['nombre'],
     },
@@ -182,7 +201,7 @@ const HERRAMIENTAS: Herramienta[] = [
   {
     name: 'agregar_cliente',
     title: 'Agregar un cliente o producto',
-    description: 'Agrega un cliente, producto o negocio a un libro, para usarlo en movimientos y pagos fijos.',
+    description: 'Agrega un cliente, producto o negocio a una cuenta, para usarlo en movimientos y pagos fijos.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -201,7 +220,7 @@ const HERRAMIENTAS: Herramienta[] = [
       type: 'object',
       properties: {
         nombre: { type: 'string', description: 'Nombre actual (ver_libros).' },
-        libro: { ...LIBRO, description: 'Libro del cliente, si hay dos con el mismo nombre.' },
+        libro: { ...LIBRO, description: 'Cuenta del cliente, si hay dos con el mismo nombre.' },
         nuevo_nombre: { type: 'string' },
         archivar: { type: 'boolean', description: 'true lo archiva; false lo vuelve a activar.' },
       },
@@ -211,7 +230,7 @@ const HERRAMIENTAS: Herramienta[] = [
   {
     name: 'buscar_movimientos',
     title: 'Buscar movimientos',
-    description: 'Busca movimientos por texto (nota, categoría, cliente), mes, libro o tipo.',
+    description: 'Busca movimientos por texto (nota, categoría, cliente), mes, cuenta o tipo.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -228,20 +247,20 @@ const HERRAMIENTAS: Herramienta[] = [
   {
     name: 'deudas',
     title: 'Ver deudas',
-    description: 'Lo que se debe y lo que nos deben, por libro, con lo abonado y el saldo.',
+    description: 'Lo que se debe y lo que nos deben, por cuenta, con lo abonado y el saldo.',
     inputSchema: { type: 'object', properties: { libro: LIBRO } },
   },
   {
     name: 'ajustar_saldo',
     title: 'Ajustar el saldo de hoy',
-    description: 'Anota cuánto hay HOY en el banco de uno o más libros, para que "en el banco" parta de ahí. No cierra ni cambia ningún mes. Solo el dueño. Si hay pagos fijos de antes de hoy sin marcar que ya salieron del banco, conviene marcarlos antes.',
+    description: 'Anota cuánto hay HOY en el banco de una o más cuentas, para que "en el banco" parta de ahí. No cierra ni cambia ningún mes. Solo el dueño. Si hay pagos fijos de antes de hoy sin marcar que ya salieron del banco, conviene marcarlos antes.',
     soloDueno: true,
     inputSchema: {
       type: 'object',
       properties: {
         saldos: {
           type: 'object',
-          description: 'Saldo de hoy en el banco de cada libro, en dólares. Ejemplo: {"Baby Caleb": 1450.75}',
+          description: 'Saldo de hoy en el banco de cada cuenta, en dólares. Ejemplo: {"Baby Caleb": 1450.75}',
           additionalProperties: { type: 'number' },
         },
       },
@@ -251,7 +270,7 @@ const HERRAMIENTAS: Herramienta[] = [
   {
     name: 'cerrar_mes',
     title: 'Cerrar el mes',
-    description: 'Congela un mes, guarda el saldo real del banco de cada libro, calcula diezmo y generosidad, y abre el mes siguiente. Solo el dueño. Pide confirmación a la persona antes de usarla.',
+    description: 'Congela un mes, guarda el saldo real del banco de cada cuenta, calcula diezmo y generosidad, y abre el mes siguiente. Solo el dueño. Pide confirmación a la persona antes de usarla.',
     soloDueno: true,
     inputSchema: {
       type: 'object',
@@ -259,7 +278,7 @@ const HERRAMIENTAS: Herramienta[] = [
         mes: { type: 'string', description: 'YYYY-MM' },
         saldos: {
           type: 'object',
-          description: 'Saldo real del banco de cada libro, en dólares. Ejemplo: {"Juancito Ads": 580, "Baby Caleb": 1230, "Hogar": 0}',
+          description: 'Saldo real del banco de cada cuenta, en dólares. Ejemplo: {"Juancito Ads": 580, "Baby Caleb": 1230, "Hogar": 0}',
           additionalProperties: { type: 'number' },
         },
       },
@@ -304,7 +323,7 @@ function unoPorNombre<T extends { nombre: string; libroId: string }>(
   if (hallados.length === 0) {
     throw new ErrorValidacion(`No encuentro un ${que} que se llame "${nombre}". Opciones: ${lista.map((x) => x.nombre).join(', ') || 'ninguno'}`);
   }
-  throw new ErrorValidacion(`Hay ${hallados.length} que se parecen a "${nombre}": ${hallados.map((x) => `${x.nombre} (${dondeEsta(x)})`).join(', ')}. Di el nombre exacto o el libro.`);
+  throw new ErrorValidacion(`Hay ${hallados.length} que se parecen a "${nombre}": ${hallados.map((x) => `${x.nombre} (${dondeEsta(x)})`).join(', ')}. Di el nombre exacto o la cuenta.`);
 }
 
 const MESES_CORTOS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
@@ -347,11 +366,11 @@ function libroDe(cat: Catalogo, nombre: unknown, obligatorio: true): Libro;
 function libroDe(cat: Catalogo, nombre: unknown, obligatorio?: false): Libro | null;
 function libroDe(cat: Catalogo, nombre: unknown, obligatorio = false): Libro | null {
   if (typeof nombre !== 'string' || !nombre.trim()) {
-    if (obligatorio) throw new ErrorValidacion(`Falta el libro. Opciones: ${cat.libros.map((l) => l.nombre).join(', ')}`);
+    if (obligatorio) throw new ErrorValidacion(`Falta la cuenta. Opciones: ${cat.libros.map((l) => l.nombre).join(', ')}`);
     return null;
   }
   const l = buscarPorNombre(cat.libros, nombre);
-  if (!l) throw new ErrorValidacion(`No encuentro el libro "${nombre}". Opciones: ${cat.libros.map((x) => x.nombre).join(', ')}`);
+  if (!l) throw new ErrorValidacion(`No encuentro la cuenta "${nombre}". Opciones: ${cat.libros.map((x) => x.nombre).join(', ')}`);
   return l;
 }
 
@@ -411,6 +430,30 @@ async function ejecutar(env: Env, ctx: Contexto, nombre: string, a: Record<strin
       return `Listo: ${tipo} de ${usd(mov.monto)} en ${libro.nombre}, categoría ${nombreCat(mov.categoriaId)}, ${fechaCorta(mov.fecha)}${nota ? ` (${nota})` : ''}.`;
     }
 
+    case 'mover_plata': {
+      const desde = libroDe(cat, a.desde, true);
+      const hacia = libroDe(cat, a.hacia, true);
+      if (desde.id === hacia.id) throw new ErrorValidacion('Elige dos cuentas distintas');
+      const monto = aCentavos(a.monto);
+      if (monto <= 0) throw new ErrorValidacion('El monto tiene que ser mayor que cero');
+      const hoy = hoyPanama();
+      const fecha = typeof a.fecha === 'string' && a.fecha.trim() ? a.fecha.trim() : hoy;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) throw new ErrorValidacion('La fecha va como YYYY-MM-DD');
+      const nota = typeof a.nota === 'string' && a.nota.trim() ? a.nota.trim().slice(0, 300) : null;
+      await crearTraspaso(env, ctx, { desdeLibroId: desde.id, haciaLibroId: hacia.id, monto, fecha, nota });
+      await avisar(env, ctx, 'movimientos');
+      const r = await resumenMes(env, ctx, periodoDe(fecha));
+      const saldo = (id: string) => {
+        const f = r.filas.find((x) => x.libroId === id);
+        return f && f.capital !== null ? `${usd(f.capital)}${f.capitalEstimado ? ' (estimado)' : ''}` : null;
+      };
+      const saldos = [desde, hacia].map((l) => saldo(l.id) ? `${l.nombre} ${saldo(l.id)}` : '').filter(Boolean);
+      return [
+        `Listo: moví ${usd(monto)} de ${desde.nombre} a ${hacia.nombre}${fecha !== hoy ? ` el ${fechaCorta(fecha)}` : ''}. No cuenta como gasto ni como ingreso.`,
+        saldos.length ? `Saldo ahora: ${saldos.join(' · ')}` : '',
+      ].filter(Boolean).join('\n');
+    }
+
     case 'ver_resumen': {
       const per = mesDe(a.mes);
       const r = await resumenMes(env, ctx, per);
@@ -424,6 +467,7 @@ async function ejecutar(env: Env, ctx: Contexto, nombre: string, a: Record<strin
           `## ${nombreLibro(f.libroId)}`,
           `Ingresos ${usd(f.ingresos)} · Gastos ${usd(f.gastos)} · Ganancia ${usd(f.ganancia)}`,
           f.capital !== null ? `Capital en banco ${usd(f.capital)}${f.capitalEstimado ? ' (estimado)' : ''}` : '',
+          f.traspasos ? `Movido entre cuentas: ${f.traspasos > 0 ? '+' : '−'}${usd(Math.abs(f.traspasos))} (no es ingreso ni gasto)` : '',
           f.plan.ingresos || f.plan.gastos ? `Planeado: ingresos ${usd(f.plan.ingresos)}, gastos ${usd(f.plan.gastos)}` : '',
           p ? `Frente a ${nombreMes(moverMes(per, -1), false)}: ganancia ${dif >= 0 ? '+' : ''}${usd(dif)}` : '',
         ].filter(Boolean).join('\n');
@@ -444,7 +488,7 @@ async function ejecutar(env: Env, ctx: Contexto, nombre: string, a: Record<strin
       const pend = [...atrasados, ...pagos].filter((p) => p.estado === 'pendiente' && (!soloLibro || p.libroId === soloLibro.id));
       if (pend.length === 0) return `No hay pagos pendientes en ${nombreMes(per)}.`;
       const linea = (p: typeof pend[number]) =>
-        `- ${fechaCorta(p.fecha)} · ${p.nombre}${p.quincena ? ` (quincena del ${p.quincena === 1 ? '15' : '30'})` : ''} · ${usd(p.monto)} · ${nombreLibro(p.libroId)} · id ${p.id}`;
+        `- ${fechaCorta(p.fecha)} · ${p.nombre}${p.quincena ? ` (quincena del ${p.quincena === 1 ? '15' : '30'})` : ''} · ${usd(p.monto)} · ${nombreLibro(p.libroId)}${p.haciaLibroId ? ` → se mueve a ${nombreLibro(p.haciaLibroId) || 'otra cuenta'}` : ''} · id ${p.id}`;
       const porPagar = pend.filter((p) => p.tipo === 'gasto');
       const porCobrar = pend.filter((p) => p.tipo === 'ingreso');
       return [
@@ -470,11 +514,17 @@ async function ejecutar(env: Env, ctx: Contexto, nombre: string, a: Record<strin
       }
       const pago = await marcarPagado(env, ctx, id, { monto: a.monto === undefined ? undefined : aCentavos(a.monto) });
       await avisar(env, ctx, 'pagos');
+      if (pago.haciaLibroId) {
+        return `Listo: ${pago.nombre} (${usd(pago.monto)}) se movió de ${nombreLibro(pago.libroId)} a ${nombreLibro(pago.haciaLibroId) || 'otra cuenta'}. No cuenta como gasto.`;
+      }
       return `Listo: ${pago.nombre} (${usd(pago.monto)}) marcado como ${pago.tipo === 'gasto' ? 'pagado' : 'cobrado'} en ${nombreLibro(pago.libroId)}.`;
     }
 
     case 'agregar_recurrente': {
       const libro = libroDe(cat, a.libro, true);
+      const hacia = libroDe(cat, a.mover_a);
+      if (hacia && a.tipo === 'ingreso') throw new ErrorValidacion('Solo un pago puede ir a otra cuenta, no un cobro');
+      if (hacia && hacia.id === libro.id) throw new ErrorValidacion('mover_a tiene que ser otra cuenta');
       const tipo = a.tipo === 'ingreso' ? 'ingreso' : 'gasto';
       const frecuencia = a.frecuencia === 'quincenal' || a.frecuencia === 'anual' ? a.frecuencia : 'mensual';
       const cats = cat.categorias.filter((c) => c.libroId === libro.id && c.tipo === tipo);
@@ -490,9 +540,13 @@ async function ejecutar(env: Env, ctx: Contexto, nombre: string, a: Record<strin
         libroId: libro.id, tipo, nombre: String(a.nombre).trim().slice(0, 60), monto, frecuencia,
         dia: Math.min(Math.max(Number(a.dia ?? 30) || 30, 1), 31),
         mes: frecuencia === 'anual' ? Math.min(Math.max(Number(a.mes_del_anio ?? 1) || 1, 1), 12) : null,
-        categoriaId: categoria?.id ?? null, fuenteId: fuente?.id ?? null, desde, hasta, activo: true, nota: null,
+        categoriaId: hacia ? null : categoria?.id ?? null, fuenteId: fuente?.id ?? null, desde, hasta, activo: true,
+        nota: null, haciaLibroId: hacia?.id ?? null,
       });
       await avisar(env, ctx, 'pagos');
+      if (hacia) {
+        return `Listo: "${String(a.nombre)}" de ${usd(monto)} ${frecuencia === 'quincenal' ? 'al mes, partido el 15 y el 30' : frecuencia === 'anual' ? 'al año' : `al mes, el día ${Number(a.dia ?? 30) || 30}`} se moverá de ${libro.nombre} a ${hacia.nombre}. Al marcarlo listo no cuenta como gasto.`;
+      }
       return `Listo: nuevo ${tipo === 'gasto' ? 'pago' : 'cobro'} fijo "${String(a.nombre)}" de ${usd(monto)} ${frecuencia === 'quincenal' ? 'al mes, partido el 15 y el 30' : frecuencia === 'anual' ? 'al año' : `al mes, el día ${Number(a.dia ?? 30) || 30}`}, en ${libro.nombre}.`;
     }
 
@@ -504,6 +558,7 @@ async function ejecutar(env: Env, ctx: Contexto, nombre: string, a: Record<strin
       const linea = (r: Recurrente) => [
         `- ${r.nombre} · ${r.formula === 'diezmo' ? `se calcula solo (${r.nota ?? 'diezmo'}), ${cuando(r)}` : `${usd(r.monto)} ${cuando(r)}`}`,
         nombreFuente(r.fuenteId) && nombreFuente(r.fuenteId) !== r.nombre ? ` · cliente ${nombreFuente(r.fuenteId)}` : '',
+        r.haciaLibroId ? ` · se mueve a ${nombreLibro(r.haciaLibroId) || 'otra cuenta'} (no es gasto)` : '',
         r.hasta ? ` · hasta ${r.hasta}` : '',
         r.desde > periodoDe(hoyPanama()) ? ` · empieza ${r.desde}` : '',
       ].join('');
@@ -521,7 +576,7 @@ async function ejecutar(env: Env, ctx: Contexto, nombre: string, a: Record<strin
           conCancelados && cancelados.length ? `Cancelados:\n${cancelados.map(linea).join('\n')}` : '',
         ].filter(Boolean).join('\n');
       });
-      return bloques.join('\n\n') || 'No hay libros.';
+      return bloques.join('\n\n') || 'No hay cuentas.';
     }
 
     case 'cambiar_pago_fijo': {
@@ -529,11 +584,11 @@ async function ejecutar(env: Env, ctx: Contexto, nombre: string, a: Record<strin
       const recs = (await listarRecurrentes(env, ctx)).filter((r) => !soloLibro || r.libroId === soloLibro.id);
       const r = unoPorNombre(recs, a.nombre, 'pago fijo', (x) => nombreLibro(x.libroId));
       const libro = cat.libros.find((l) => l.id === r.libroId);
-      if (!libro) throw new ErrorValidacion('Ese pago fijo está en un libro archivado');
+      if (!libro) throw new ErrorValidacion('Ese pago fijo está en una cuenta archivada');
       const d: DatosRecurrente = {
         libroId: r.libroId, tipo: r.tipo, nombre: r.nombre, monto: r.monto, frecuencia: r.frecuencia, dia: r.dia,
         mes: r.mes, categoriaId: r.categoriaId, fuenteId: r.fuenteId, desde: r.desde, hasta: r.hasta,
-        activo: r.activo, nota: r.nota,
+        activo: r.activo, nota: r.nota, haciaLibroId: r.haciaLibroId,
       };
       const cambia: string[] = [];
       if (typeof a.nuevo_nombre === 'string' && a.nuevo_nombre.trim()) {
@@ -578,8 +633,16 @@ async function ejecutar(env: Env, ctx: Contexto, nombre: string, a: Record<strin
         cambia.push('último mes');
       }
       if (typeof a.activo === 'boolean') { d.activo = a.activo; cambia.push(a.activo ? 'reactivar' : 'cancelar'); }
+      if (typeof a.mover_a === 'string') {
+        const hacia = libroDe(cat, a.mover_a);
+        if (hacia && r.tipo !== 'gasto') throw new ErrorValidacion('Solo un pago puede ir a otra cuenta, no un cobro');
+        if (hacia && hacia.id === r.libroId) throw new ErrorValidacion('mover_a tiene que ser otra cuenta');
+        d.haciaLibroId = hacia?.id ?? null;
+        if (hacia) d.categoriaId = null;
+        cambia.push('cuenta a la que va');
+      }
       if (cambia.length === 0) {
-        throw new ErrorValidacion('Dime qué cambiar: nuevo_nombre, monto, frecuencia, dia, categoria, cliente, hasta o activo');
+        throw new ErrorValidacion('Dime qué cambiar: nuevo_nombre, monto, frecuencia, dia, categoria, cliente, hasta, activo o mover_a');
       }
 
       await editarRecurrente(env, ctx, r.id, d);
@@ -592,7 +655,7 @@ async function ejecutar(env: Env, ctx: Contexto, nombre: string, a: Record<strin
       return [
         !d.activo
           ? `Listo: ${d.nombre} (${libro.nombre}) quedó cancelado. Desde este mes ya no se crean sus ${cobro ? 'cobros' : 'pagos'}; lo ya ${cobro ? 'cobrado' : 'pagado'} queda en el historial.`
-          : `Listo: ${d.nombre} (${libro.nombre}) ahora es ${ahora}.${r.nombre !== d.nombre ? ` Antes se llamaba ${r.nombre}.` : ''}`,
+          : `Listo: ${d.nombre} (${libro.nombre}) ahora es ${ahora}.${r.nombre !== d.nombre ? ` Antes se llamaba ${r.nombre}.` : ''}${d.haciaLibroId !== r.haciaLibroId ? (d.haciaLibroId ? ` Ahora se mueve a ${nombreLibro(d.haciaLibroId)}: al marcarlo listo no cuenta como gasto.` : ' Ya no se mueve a otra cuenta: vuelve a ser un gasto.') : ''}`,
         d.activo && (r.monto !== d.monto || r.frecuencia !== d.frecuencia || r.dia !== d.dia)
           ? `Antes: ${usd(r.monto)} ${cuando(r)}.` : '',
         `Vale desde ${nombreMes(per)}: lo pendiente se rehízo y lo ya ${cobro ? 'cobrado' : 'pagado'} no se tocó.`,
@@ -724,7 +787,7 @@ async function atender(env: Env, ctx: Contexto, p: Pedido): Promise<unknown | nu
         protocolVersion: VERSIONES.includes(pedida) ? pedida : VERSIONES[1],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'gestor-de-gastos', title: 'Gestor de gastos', version: '2.0.0' },
-        instructions: `Gestor de gastos de ${ctx.displayName}. Libros: Juancito Ads (agencia), Baby Caleb (tienda de pañales) y Hogar. Montos en dólares. Fechas en hora de Panamá; hoy es ${hoyPanama()}. Antes de cerrar un mes, confirma los saldos con la persona.`,
+        instructions: `Gestor de gastos de ${ctx.displayName}. Cuentas: Juancito Ads (agencia), Baby Caleb (tienda de pañales), Hogar y las que hayan creado (ver_libros las lista). Pasar plata de una cuenta a otra se hace con mover_plata, no como gasto. Montos en dólares. Fechas en hora de Panamá; hoy es ${hoyPanama()}. Antes de cerrar un mes, confirma los saldos con la persona.`,
       });
     }
     case 'ping':

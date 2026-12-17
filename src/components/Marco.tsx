@@ -41,7 +41,7 @@ export function Marco({ pantalla, alCambiar, alRegistrar, alNuevaCuenta, amplio,
           <div className="w-9 h-9 bg-marca-600 text-white rounded-xl flex items-center justify-center shadow-md shadow-marca-600/25">
             <Icono nombre="wallet" size={18} />
           </div>
-          <span className="t-seccion font-semibold txt tracking-tight">Nuestros libros</span>
+          <span className="t-seccion font-semibold txt tracking-tight">Nuestras cuentas</span>
         </div>
         <nav className="space-y-1">
           {DESTINOS.map((d) => (

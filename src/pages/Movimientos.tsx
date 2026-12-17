@@ -1,20 +1,25 @@
 /**
- * Movimientos: todo lo registrado en el mes, agrupado por día.
- * Arriba: el mes, el libro y una búsqueda. Tocar un movimiento lo abre.
+ * Movimientos: todo lo registrado en el mes, agrupado por día, con la plata
+ * movida entre cuentas en gris. Arriba: el mes, la cuenta y una búsqueda.
+ * Tocar un movimiento lo abre.
  */
 
 import { useDeferredValue, useMemo, useState } from 'react';
 import { fechaCorta, hoyPanama } from '@shared/quincena';
-import type { Movimiento, Tipo } from '@shared/tipos';
+import type { Movimiento, Tipo, Traspaso } from '@shared/tipos';
 import { useApp, useDatos } from '../store/app.tsx';
 import {
-  Cargando, ChipsLibro, Dinero, Encabezado, ErrorCarga, FilaMovimiento, Segmentado, SelectorMes,
+  Cargando, ChipsLibro, Dinero, Encabezado, ErrorCarga, FilaMovimiento, FilaTraspaso, Segmentado, SelectorMes, mezclar,
+  type Renglon,
 } from '../components/comunes.tsx';
 import { Icono, Tarjeta, Vacio } from '../components/ui/base.tsx';
 
 type FiltroTipo = 'todos' | Tipo;
 
-export function Movimientos({ alEditar }: { alEditar: (m: Movimiento) => void }) {
+export function Movimientos({ alEditar, alEditarTraspaso }: {
+  alEditar: (m: Movimiento) => void;
+  alEditarTraspaso: (t: Traspaso) => void;
+}) {
   const { periodo, libroActivo, setLibroActivo } = useApp();
   const [texto, setTexto] = useState('');
   const [tipo, setTipo] = useState<FiltroTipo>('todos');
@@ -26,17 +31,28 @@ export function Movimientos({ alEditar }: { alEditar: (m: Movimiento) => void })
   if (busqueda) params.set('q', busqueda);
   if (libroActivo) params.set('libro', libroActivo);
   if (tipo !== 'todos') params.set('tipo', tipo);
-  const { datos, error, cargando } = useDatos<{ movimientos: Movimiento[] }>(`/api/movimientos?${params}`);
+  const { datos, error, cargando } = useDatos<{ movimientos: Movimiento[]; traspasos?: Traspaso[] }>(`/api/movimientos?${params}`);
+  const renglones = useMemo(() => mezclar(datos?.movimientos ?? [], datos?.traspasos ?? []), [datos]);
+  const cuantos = renglones.length;
 
   const dias = useMemo(() => {
-    const grupos = new Map<string, Movimiento[]>();
-    for (const m of datos?.movimientos ?? []) {
-      const lista = grupos.get(m.fecha) ?? [];
-      lista.push(m);
-      grupos.set(m.fecha, lista);
+    const grupos = new Map<string, Renglon[]>();
+    for (const r of renglones) {
+      const f = r.clase === 'mov' ? r.m.fecha : r.t.fecha;
+      const lista = grupos.get(f) ?? [];
+      lista.push(r);
+      grupos.set(f, lista);
     }
     return [...grupos.entries()];
-  }, [datos]);
+  }, [renglones]);
+
+  // Lo movido solo cambia el neto del día si se mira una cuenta sola.
+  const efecto = (r: Renglon) => {
+    if (r.clase === 'mov') return r.m.tipo === 'ingreso' ? r.m.monto : -r.m.monto;
+    if (libroActivo === r.t.haciaLibroId) return r.t.monto;
+    if (libroActivo === r.t.desdeLibroId) return -r.t.monto;
+    return 0;
+  };
 
   const total = (t: Tipo) => (datos?.movimientos ?? []).filter((m) => m.tipo === t).reduce((s, m) => s + m.monto, 0);
   const hoy = hoyPanama();
@@ -67,14 +83,14 @@ export function Movimientos({ alEditar }: { alEditar: (m: Movimiento) => void })
         className="mb-4"
       />
 
-      {datos && datos.movimientos.length > 0 && (
+      {datos && cuantos > 0 && (
         <div className="flex gap-4 px-1 mb-3 t-fila lg:hidden">
           {tipo !== 'gasto' && <span className="txt-2">Entró <Dinero c={total('ingreso')} className="font-semibold text-marca-600 dark:text-marca-500" /></span>}
           {tipo !== 'ingreso' && <span className="txt-2">Salió <Dinero c={total('gasto')} className="font-semibold txt" /></span>}
-          {busqueda && <span className="txt-3">{datos.movimientos.length} encontrados</span>}
+          {busqueda && <span className="txt-3">{cuantos} encontrados</span>}
         </div>
       )}
-      {datos && datos.movimientos.length > 0 && (
+      {datos && cuantos > 0 && (
         <div className="hidden lg:grid grid-cols-2 gap-3 mb-4">
           <div className="rounded-2xl superficie borde border p-4">
             <p className="t-nota txt-3 flex items-center gap-1"><Icono nombre="arrow-down-left" size={13} /> Entró</p>
@@ -85,7 +101,7 @@ export function Movimientos({ alEditar }: { alEditar: (m: Movimiento) => void })
             <Dinero c={tipo === 'ingreso' ? 0 : total('gasto')} className="t-monto font-semibold txt" />
           </div>
           <p className="col-span-2 t-nota txt-3 px-1">
-            {datos.movimientos.length} movimiento{datos.movimientos.length === 1 ? '' : 's'}{busqueda ? ' encontrados' : ''}
+            {cuantos} movimiento{cuantos === 1 ? '' : 's'}{busqueda ? ' encontrados' : ''}
           </p>
         </div>
       )}
@@ -95,7 +111,7 @@ export function Movimientos({ alEditar }: { alEditar: (m: Movimiento) => void })
 
       {error && <ErrorCarga texto={error} />}
       {cargando && !error && <Cargando />}
-      {datos && datos.movimientos.length === 0 && (
+      {datos && cuantos === 0 && (
         <Vacio
           icono={busqueda ? 'search-x' : 'receipt-text'}
           titulo={busqueda ? 'No encontré nada' : 'Nada este mes'}
@@ -104,8 +120,8 @@ export function Movimientos({ alEditar }: { alEditar: (m: Movimiento) => void })
       )}
 
       <div className="space-y-4">
-        {dias.map(([fecha, movs]) => {
-          const neto = movs.reduce((s, m) => s + (m.tipo === 'ingreso' ? m.monto : -m.monto), 0);
+        {dias.map(([fecha, renglonesDia]) => {
+          const neto = renglonesDia.reduce((s, r) => s + efecto(r), 0);
           return (
             <section key={fecha}>
               <div className="flex items-center justify-between px-1 mb-1.5">
@@ -116,7 +132,9 @@ export function Movimientos({ alEditar }: { alEditar: (m: Movimiento) => void })
               </div>
               <Tarjeta className="py-1 px-4">
                 <div className="divide-y divide-[var(--borde)]">
-                  {movs.map((m) => <FilaMovimiento key={m.id} m={m} onClick={() => alEditar(m)} mostrarLibro={!libroActivo} />)}
+                  {renglonesDia.map((r) => (r.clase === 'mov'
+                    ? <FilaMovimiento key={r.m.id} m={r.m} onClick={() => alEditar(r.m)} mostrarLibro={!libroActivo} />
+                    : <FilaTraspaso key={r.t.id} t={r.t} onClick={() => alEditarTraspaso(r.t)} libroActivo={libroActivo} />))}
                 </div>
               </Tarjeta>
             </section>

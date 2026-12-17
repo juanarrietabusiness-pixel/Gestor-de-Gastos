@@ -29,7 +29,7 @@ export interface Ajustado extends AjusteSaldo {
 export async function ajustarSaldos(env: Env, ctx: Contexto, saldos: Record<string, number>): Promise<Ajustado[]> {
   exigirDueno(ctx, 'Ajustar el saldo del banco');
   const ids = Object.keys(saldos);
-  if (ids.length === 0) throw new ErrorHttp(400, 'Escribe el saldo de al menos un libro');
+  if (ids.length === 0) throw new ErrorHttp(400, 'Escribe el saldo de al menos una cuenta');
   for (const id of ids) exigirLibro(ctx, id);
   const hoy = hoyPanama();
   await exigirMesAbierto(env, ctx.householdId, hoy);

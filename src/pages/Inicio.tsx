@@ -1,7 +1,7 @@
 /**
  * Inicio: lo importante del mes, apenas se abre la app.
  *
- * 1. Cuánto entró, cuánto salió y cuánto queda (por libro o todos juntos).
+ * 1. Cuánto entró, cuánto salió y cuánto queda (por cuenta o todas juntas).
  * 2. Esta quincena: qué hay que pagar y qué falta cobrar, con "Listo".
  * 3. Avisos: un mes sin cerrar, un gasto que se repite y no es fijo.
  * 4. Lo último que se registró.
@@ -10,11 +10,11 @@
 import { useMemo, useState } from 'react';
 import { hoyPanama, nombreMes, periodoDe, quincenaDe, fechaCorta } from '@shared/quincena';
 import { parseMonto, montoPlano } from '@shared/money';
-import type { AjusteSaldo, FilaResumen, Movimiento, Pago } from '@shared/tipos';
+import type { AjusteSaldo, FilaResumen, Movimiento, Pago, Traspaso } from '@shared/tipos';
 import { post } from '../api/client.ts';
 import { useApp, useDatos } from '../store/app.tsx';
 import {
-  Cargando, ChipsLibro, Dinero, ErrorCarga, FilaMovimiento, PuntoLibro, Seccion, Segmentado, SelectorMes, Variacion, dinero,
+  Cargando, ChipsLibro, Dinero, ErrorCarga, FilaMovimiento, FilaTraspaso, mezclar, PuntoLibro, Seccion, Segmentado, SelectorMes, Variacion, dinero,
 } from '../components/comunes.tsx';
 import { Barra, Boton, Campo, Ficha, Hoja, Icono, Tarjeta } from '../components/ui/base.tsx';
 import { HojaSaldo } from '../components/HojaSaldo.tsx';
@@ -28,13 +28,15 @@ interface DatosInicio {
   pagos: Pago[];
   atrasados: Pago[];
   recientes: Movimiento[];
+  traspasosRecientes?: Traspaso[];
   repetidos: { libroId: string; categoriaId: string | null; nota: string; monto: number }[];
   anteriorSinCerrar: string | null;
   ajustes: AjusteSaldo[];
 }
 
-export function Inicio({ alEditar, alIr, alNuevaCuenta }: {
+export function Inicio({ alEditar, alEditarTraspaso, alIr, alNuevaCuenta }: {
   alEditar: (m: Movimiento) => void;
+  alEditarTraspaso: (t: Traspaso) => void;
   alIr: (destino: 'movimientos' | 'resumen' | 'cierre' | 'pagos') => void;
   alNuevaCuenta: () => void;
 }) {
@@ -57,7 +59,8 @@ export function Inicio({ alEditar, alIr, alNuevaCuenta }: {
       {cargando && !error && <Cargando />}
       {datos && (
         <Contenido
-          d={datos} libroActivo={libroActivo} alEditar={alEditar} alIr={alIr} alNuevaCuenta={alNuevaCuenta}
+          d={datos} libroActivo={libroActivo} alEditar={alEditar} alEditarTraspaso={alEditarTraspaso} alIr={alIr}
+          alNuevaCuenta={alNuevaCuenta}
           nombreLibro={(id) => libro(id)?.nombre ?? ''}
         />
       )}
@@ -65,10 +68,11 @@ export function Inicio({ alEditar, alIr, alNuevaCuenta }: {
   );
 }
 
-function Contenido({ d, libroActivo, alEditar, alIr, alNuevaCuenta, nombreLibro }: {
+function Contenido({ d, libroActivo, alEditar, alEditarTraspaso, alIr, alNuevaCuenta, nombreLibro }: {
   d: DatosInicio;
   libroActivo: string | null;
   alEditar: (m: Movimiento) => void;
+  alEditarTraspaso: (t: Traspaso) => void;
   alIr: (destino: 'movimientos' | 'resumen' | 'cierre' | 'pagos') => void;
   alNuevaCuenta: () => void;
   nombreLibro: (id: string) => string;
@@ -94,6 +98,10 @@ function Contenido({ d, libroActivo, alEditar, alIr, alNuevaCuenta, nombreLibro 
     .filter((l) => !libroActivo || l!.id === libroActivo) as NonNullable<ReturnType<typeof libro>>[];
   const pendientesHastaHoy = delLibro([...d.atrasados, ...d.pagos])
     .filter((p) => p.estado === 'pendiente' && p.fecha <= hoy);
+  // Lo último: movimientos y plata movida, mezclados.
+  const traspasos = (d.traspasosRecientes ?? [])
+    .filter((t) => !libroActivo || t.desdeLibroId === libroActivo || t.haciaLibroId === libroActivo);
+  const ultimos = mezclar(delLibro(d.recientes), traspasos).slice(0, 6);
 
   return (
     <>
@@ -159,7 +167,7 @@ function Contenido({ d, libroActivo, alEditar, alIr, alNuevaCuenta, nombreLibro 
           </div>
         )}
 
-        {/* Todos los libros: una fila por libro, para tocar y filtrar */}
+        {/* Todas las cuentas: una fila por cuenta, para tocar y filtrar */}
         {!libroActivo && d.filas.length > 1 && (
           <div className="mt-4 pt-3 borde border-t space-y-1">
             {d.filas.map((f) => {
@@ -181,7 +189,10 @@ function Contenido({ d, libroActivo, alEditar, alIr, alNuevaCuenta, nombreLibro 
                     </>
                   ) : (
                     <>
-                      <span className="t-nota txt-3 tabular">+{dinero(f.ingresos)} −{dinero(f.gastos)}</span>
+                      <span className="t-nota txt-3 tabular">
+                        +{dinero(f.ingresos)} −{dinero(f.gastos)}
+                        {(f.traspasos ?? 0) !== 0 && <> · movido {dinero(f.traspasos, true)}</>}
+                      </span>
                       <Dinero c={f.ganancia} className={cn('t-fila font-semibold w-20 text-right', f.ganancia < 0 ? 'text-red-500' : 'txt')} />
                     </>
                   )}
@@ -233,11 +244,13 @@ function Contenido({ d, libroActivo, alEditar, alIr, alNuevaCuenta, nombreLibro 
         accion={<button onClick={() => alIr('movimientos')} className="t-fila font-medium text-marca-600 dark:text-marca-500">Ver todo</button>}
       >
         <Tarjeta className="py-1.5 px-4">
-          {delLibro(d.recientes).length === 0 ? (
+          {ultimos.length === 0 ? (
             <p className="t-fila txt-3 py-4 text-center">Todavía no hay nada registrado. Toca + para empezar.</p>
           ) : (
             <div className="divide-y divide-[var(--borde)]">
-              {delLibro(d.recientes).map((m) => <FilaMovimiento key={m.id} m={m} onClick={() => alEditar(m)} mostrarLibro={!libroActivo} />)}
+              {ultimos.map((r) => (r.clase === 'mov'
+                ? <FilaMovimiento key={r.m.id} m={r.m} onClick={() => alEditar(r.m)} mostrarLibro={!libroActivo} />
+                : <FilaTraspaso key={r.t.id} t={r.t} onClick={() => alEditarTraspaso(r.t)} libroActivo={libroActivo} />))}
             </div>
           )}
         </Tarjeta>
@@ -362,6 +375,11 @@ function Cuentas({ filas, alNuevaCuenta }: { filas: FilaResumen[]; alNuevaCuenta
               <div className="mt-1 flex items-center gap-3 t-nota txt-3 tabular">
                 <span className="flex items-center gap-0.5"><Icono nombre="arrow-down-left" size={12} /> {dinero(f.ingresos)}</span>
                 <span className="flex items-center gap-0.5"><Icono nombre="arrow-up-right" size={12} /> {dinero(f.gastos)}</span>
+                {(f.traspasos ?? 0) !== 0 && (
+                  <span className="flex items-center gap-0.5" title="Movido entre cuentas">
+                    <Icono nombre="arrow-left-right" size={12} /> {dinero(f.traspasos, true)}
+                  </span>
+                )}
               </div>
             </button>
           );
@@ -466,7 +484,9 @@ function FilaPago({ pago, alElegir }: { pago: Pago; alElegir: (p: Pago) => void 
     try {
       await post(`/api/pagos/${pago.id}/listo`);
       vibrar();
-      avisar(`${pago.tipo === 'gasto' ? 'Pagado' : 'Cobrado'}: ${pago.nombre} ${dinero(pago.monto)}`, 'ok', async () => {
+      const hecho = pago.haciaLibroId ? `Movido a ${libro(pago.haciaLibroId)?.nombre ?? 'otra cuenta'}`
+        : pago.tipo === 'gasto' ? 'Pagado' : 'Cobrado';
+      avisar(`${hecho}: ${pago.nombre} ${dinero(pago.monto)}`, 'ok', async () => {
         await post(`/api/pagos/${pago.id}/deshacer`).catch(() => {});
         tocar();
       });
@@ -483,7 +503,10 @@ function FilaPago({ pago, alElegir }: { pago: Pago; alElegir: (p: Pago) => void 
         <PuntoLibro libro={l} size={9} />
         <div className="min-w-0">
           <p className="t-fila font-medium txt truncate">{pago.nombre}</p>
-          <p className="t-nota txt-3 truncate">{fechaCorta(pago.fecha)} · {l?.nombre}</p>
+          <p className="t-nota txt-3 truncate">
+            {fechaCorta(pago.fecha)} · {l?.nombre}
+            {pago.haciaLibroId && <> → {libro(pago.haciaLibroId)?.nombre ?? 'otra cuenta'}</>}
+          </p>
         </div>
       </button>
       <Dinero c={pago.monto} className="t-fila font-semibold txt shrink-0" />
@@ -563,7 +586,8 @@ function DetallePago({ pago, alCerrar }: { pago: Pago | null; alCerrar: () => vo
   return (
     <Hoja abierta alCerrar={alCerrar} titulo={pago.nombre}>
       <p className="t-fila txt-2 mb-4">
-        {libro(pago.libroId)?.nombre} · vence el {fechaCorta(pago.fecha)}
+        {libro(pago.libroId)?.nombre}
+        {pago.haciaLibroId && <> → {libro(pago.haciaLibroId)?.nombre ?? 'otra cuenta'}</>} · vence el {fechaCorta(pago.fecha)}
         {pago.quincena ? ` · quincena del ${pago.quincena === 1 ? '15' : '30'}` : ''}
       </p>
       <Campo etiqueta="Monto" inputMode="decimal" value={texto} onChange={(e) => setTexto(e.target.value)} />
@@ -573,7 +597,7 @@ function DetallePago({ pago, alCerrar }: { pago: Pago | null; alCerrar: () => vo
           disabled={monto <= 0}
           onClick={() => void accion(`/api/pagos/${pago.id}/listo`, { monto }, `${pago.nombre}: listo`)}
         >
-          {pago.tipo === 'gasto' ? `Pagado ${dinero(monto)}` : `Cobrado ${dinero(monto)}`}
+          {pago.haciaLibroId ? `Mover ${dinero(monto)}` : pago.tipo === 'gasto' ? `Pagado ${dinero(monto)}` : `Cobrado ${dinero(monto)}`}
         </Boton>
         <Boton
           variante="secundario"

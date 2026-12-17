@@ -1,6 +1,8 @@
 /**
  * Pagos fijos: lo que se paga o se cobra solo, cada mes, quincena o año.
  * Cada uno genera su pago pendiente del mes; "Listo" lo convierte en movimiento.
+ * Un pago que va a otra cuenta (el ahorro, por ejemplo) se mueve allá al
+ * marcarlo: no cuenta como gasto.
  */
 
 import { useState } from 'react';
@@ -33,7 +35,8 @@ export function PagosFijos({ alVolver }: { alVolver: () => void }) {
   const todos = (datos?.recurrentes ?? []).filter((r) => !libroActivo || r.libroId === libroActivo);
   const activos = todos.filter((r) => r.activo && (!r.hasta || r.hasta >= periodoDe(hoyPanama())));
   const pausados = todos.filter((r) => !activos.includes(r));
-  const gastos = activos.filter((r) => r.tipo === 'gasto');
+  const gastos = activos.filter((r) => r.tipo === 'gasto' && !r.haciaLibroId);
+  const movidos = activos.filter((r) => r.tipo === 'gasto' && r.haciaLibroId);
   const ingresos = activos.filter((r) => r.tipo === 'ingreso');
   const suma = (xs: Recurrente[]) => xs.reduce((s, r) => s + alMes(r), 0);
 
@@ -51,7 +54,7 @@ export function PagosFijos({ alVolver }: { alVolver: () => void }) {
 
       {datos && (
         <>
-          <div className="grid grid-cols-2 gap-2 mb-4">
+          <div className={cn('grid grid-cols-2 gap-2', movidos.length > 0 ? 'mb-2' : 'mb-4')}>
             <Tarjeta className="p-3.5">
               <p className="t-nota txt-3">Se cobra al mes</p>
               <Dinero c={suma(ingresos)} className="t-seccion font-semibold text-marca-600 dark:text-marca-500" />
@@ -61,6 +64,11 @@ export function PagosFijos({ alVolver }: { alVolver: () => void }) {
               <Dinero c={suma(gastos)} className="t-seccion font-semibold txt" />
             </Tarjeta>
           </div>
+          {movidos.length > 0 && (
+            <p className="t-nota txt-3 px-1 mb-4 flex items-center gap-1.5">
+              <Icono nombre="arrow-left-right" size={13} /> Además se mueven {dinero(suma(movidos))} al mes a otras cuentas (no es gasto).
+            </p>
+          )}
 
           {activos.length === 0 && pausados.length === 0 && (
             <Vacio icono="repeat" titulo="Sin pagos fijos" texto="Agrega el alquiler, la luz o una membresía y aparecerán solos cada mes." />
@@ -68,6 +76,7 @@ export function PagosFijos({ alVolver }: { alVolver: () => void }) {
 
           <Lista titulo="Ingresos esperados" lista={ingresos} alTocar={setEditando} mostrarLibro={!libroActivo} libroDe={libro} />
           <Lista titulo="Gastos" lista={gastos} alTocar={setEditando} mostrarLibro={!libroActivo} libroDe={libro} />
+          <Lista titulo="Se mueve a otra cuenta" lista={movidos} alTocar={setEditando} mostrarLibro libroDe={libro} />
           <Lista titulo="Pausados o terminados" lista={pausados} alTocar={setEditando} mostrarLibro={!libroActivo} libroDe={libro} apagado />
         </>
       )}
@@ -102,7 +111,9 @@ function Lista({ titulo, lista, alTocar, mostrarLibro, libroDe, apagado }: {
                 <p className="t-nota txt-3 truncate">
                   {cuandoSePaga(r)}
                   {r.hasta && ` · hasta ${nombreMes(r.hasta)}`}
-                  {mostrarLibro && ` · ${libroDe(r.libroId)?.nombre ?? ''}`}
+                  {r.haciaLibroId
+                    ? ` · ${libroDe(r.libroId)?.nombre ?? ''} → ${libroDe(r.haciaLibroId)?.nombre ?? 'otra cuenta'}`
+                    : mostrarLibro && ` · ${libroDe(r.libroId)?.nombre ?? ''}`}
                 </p>
               </div>
               <div className="text-right shrink-0">
@@ -128,6 +139,7 @@ function Editor({ abierto, recurrente, alCerrar }: { abierto: boolean; recurrent
   const [mes, setMes] = useState('1');
   const [libroId, setLibroId] = useState('');
   const [categoriaId, setCategoriaId] = useState('');
+  const [haciaId, setHaciaId] = useState('');
   const [hasta, setHasta] = useState('');
   const [enviando, setEnviando] = useState(false);
 
@@ -144,6 +156,7 @@ function Editor({ abierto, recurrente, alCerrar }: { abierto: boolean; recurrent
       setMes(String(r?.mes ?? Number(hoyPanama().slice(5, 7))));
       setLibroId(r?.libroId ?? libroActivo ?? libros[0]?.id ?? '');
       setCategoriaId(r?.categoriaId ?? '');
+      setHaciaId(r?.haciaLibroId ?? '');
       setHasta(r?.hasta ?? '');
     }
   }
@@ -151,6 +164,8 @@ function Editor({ abierto, recurrente, alCerrar }: { abierto: boolean; recurrent
 
   const categorias = (base?.categorias ?? []).filter((c) => c.libroId === libroId && c.tipo === tipo && !c.archivado);
   const valor = parseMonto(monto);
+  // Solo un gasto puede ir a otra cuenta, y nunca a la misma.
+  const hacia = tipo === 'gasto' && haciaId && haciaId !== libroId ? haciaId : null;
   const esFormula = !!recurrente?.formula;
   const valido = nombre.trim().length > 0 && libroId && (esFormula || (valor !== null && valor >= 0));
 
@@ -160,7 +175,7 @@ function Editor({ abierto, recurrente, alCerrar }: { abierto: boolean; recurrent
       const cuerpo = {
         libroId, tipo, nombre: nombre.trim(), monto: esFormula ? recurrente!.monto : valor ?? 0, frecuencia,
         dia: frecuencia === 'quincenal' ? 30 : Number(dia), mes: frecuencia === 'anual' ? Number(mes) : null,
-        categoriaId: categoriaId || null, fuenteId: recurrente?.fuenteId ?? null,
+        categoriaId: hacia ? null : categoriaId || null, fuenteId: recurrente?.fuenteId ?? null, haciaLibroId: hacia,
         desde: recurrente?.desde ?? periodoDe(hoyPanama()), hasta: hasta || null, activo, nota: recurrente?.nota ?? null,
       };
       if (recurrente) await put(`/api/recurrentes/${recurrente.id}`, cuerpo);
@@ -216,13 +231,28 @@ function Editor({ abierto, recurrente, alCerrar }: { abierto: boolean; recurrent
           </div>
         )}
 
-        <Selector etiqueta="Libro" value={libroId} onChange={(e) => { setLibroId(e.target.value); setCategoriaId(''); }}>
+        <Selector etiqueta={tipo === 'gasto' ? 'Sale de la cuenta' : 'Cuenta'} value={libroId} onChange={(e) => { setLibroId(e.target.value); setCategoriaId(''); }}>
           {libros.map((l) => <option key={l.id} value={l.id}>{l.nombre}</option>)}
         </Selector>
-        <Selector etiqueta="Categoría" value={categoriaId} onChange={(e) => setCategoriaId(e.target.value)}>
-          <option value="">Sin categoría</option>
-          {categorias.map((c) => <option key={c.id} value={c.id}>{c.grupo} · {c.nombre}</option>)}
-        </Selector>
+        {tipo === 'gasto' && libros.length > 1 && (
+          <div>
+            <Selector etiqueta="¿Es un gasto o va a otra cuenta?" value={hacia ?? ''} onChange={(e) => setHaciaId(e.target.value)}>
+              <option value="">Es un gasto</option>
+              {libros.filter((l) => l.id !== libroId).map((l) => <option key={l.id} value={l.id}>Se mueve a {l.nombre}</option>)}
+            </Selector>
+            {hacia && (
+              <p className="t-nota txt-3 px-1 mt-1.5">
+                Al marcarlo, la plata pasa a esa cuenta. No cuenta como gasto ni baja la ganancia.
+              </p>
+            )}
+          </div>
+        )}
+        {!hacia && (
+          <Selector etiqueta="Categoría" value={categoriaId} onChange={(e) => setCategoriaId(e.target.value)}>
+            <option value="">Sin categoría</option>
+            {categorias.map((c) => <option key={c.id} value={c.id}>{c.grupo} · {c.nombre}</option>)}
+          </Selector>
+        )}
         <Campo etiqueta="Último mes (opcional)" type="month" value={hasta} onChange={(e) => setHasta(e.target.value)} />
 
         {recurrente && (

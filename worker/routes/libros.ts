@@ -98,7 +98,7 @@ function datosLibro(body: Record<string, unknown>) {
 
 export async function crearLibro(req: Request, env: Env, sesion: Sesion): Promise<Response> {
   const ctx = await contexto(env, sesion);
-  exigirDueno(ctx, 'Crear libros');
+  exigirDueno(ctx, 'Crear cuentas');
   const d = datosLibro(await cuerpo(req));
   // Dos cuentas con el mismo nombre confunden; las archivadas también cuentan.
   const { results: otros } = await env.DB.prepare('SELECT nombre FROM libro WHERE household_id = ?1')
@@ -124,7 +124,7 @@ export async function crearLibro(req: Request, env: Env, sesion: Sesion): Promis
       `INSERT OR IGNORE INTO permiso (member_id, libro_id)
        SELECT id, ?2 FROM member WHERE household_id = ?1 AND rol = 'miembro'`,
     ).bind(ctx.householdId, id),
-    anotar(env, ctx, 'libro.crear', `Creó el libro ${d.nombre}`, id),
+    anotar(env, ctx, 'libro.crear', `Creó la cuenta ${d.nombre}`, id),
   ]);
   await avisar(env, ctx, 'base');
   return json({ id });
@@ -132,7 +132,7 @@ export async function crearLibro(req: Request, env: Env, sesion: Sesion): Promis
 
 export async function editarLibro(req: Request, env: Env, sesion: Sesion, id: string): Promise<Response> {
   const ctx = await contexto(env, sesion);
-  exigirDueno(ctx, 'Cambiar libros');
+  exigirDueno(ctx, 'Cambiar cuentas');
   exigirLibro(ctx, id);
   const body = await cuerpo(req);
   const d = datosLibro(body);
@@ -143,7 +143,7 @@ export async function editarLibro(req: Request, env: Env, sesion: Sesion, id: st
                         generosidad_bp = ?7, archivado = ?8
         WHERE id = ?9 AND household_id = ?10`,
     ).bind(d.nombre, d.tipo, d.color, d.icono, d.diezmoBase, d.diezmoBp, d.generosidadBp, archivado, id, ctx.householdId),
-    anotar(env, ctx, 'libro.cambiar', `Cambió el libro ${d.nombre}${archivado ? ' (archivado)' : ''}`, id),
+    anotar(env, ctx, 'libro.cambiar', `Cambió la cuenta ${d.nombre}${archivado ? ' (archivada)' : ''}`, id),
   ]);
   await avisar(env, ctx, 'base');
   return json({ ok: true });
@@ -211,7 +211,7 @@ async function exigirNombreLibre(env: Env, libroId: string, nombre: string, salv
   const { results } = await env.DB.prepare('SELECT id, nombre FROM fuente WHERE libro_id = ?1')
     .bind(libroId).all<{ id: string; nombre: string }>();
   if (results.some((f) => f.id !== salvo && comparable(f.nombre) === comparable(nombre))) {
-    throw new ErrorHttp(409, `Ya hay uno que se llama ${nombre} en ese libro`);
+    throw new ErrorHttp(409, `Ya hay uno que se llama ${nombre} en esa cuenta`);
   }
 }
 
@@ -292,16 +292,16 @@ export async function guardarPermisos(req: Request, env: Env, sesion: Sesion, me
   const persona = await env.DB.prepare('SELECT display_name, rol FROM member WHERE id = ?1 AND household_id = ?2')
     .bind(memberId, ctx.householdId).first<{ display_name: string; rol: string }>();
   if (!persona) throw new ErrorHttp(404, 'Esa persona no está en el hogar');
-  if (persona.rol === 'dueno') throw new ErrorHttp(400, 'El dueño ya ve todos los libros');
+  if (persona.rol === 'dueno') throw new ErrorHttp(400, 'El dueño ya ve todas las cuentas');
 
   const body = await cuerpo(req);
-  if (!Array.isArray(body.libros)) throw new ErrorHttp(400, 'Faltan los libros');
+  if (!Array.isArray(body.libros)) throw new ErrorHttp(400, 'Faltan las cuentas');
   const libros = (body.libros as unknown[]).map(String).filter((id) => ctx.libros.includes(id));
 
   await env.DB.batch([
     env.DB.prepare('DELETE FROM permiso WHERE member_id = ?1').bind(memberId),
     ...libros.map((l) => env.DB.prepare('INSERT INTO permiso (member_id, libro_id) VALUES (?1, ?2)').bind(memberId, l)),
-    anotar(env, ctx, 'permisos', `Cambió los libros que ve ${persona.display_name} (${libros.length})`),
+    anotar(env, ctx, 'permisos', `Cambió las cuentas que ve ${persona.display_name} (${libros.length})`),
   ]);
   await avisar(env, ctx, 'base');
   return json({ ok: true });

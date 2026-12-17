@@ -25,7 +25,7 @@ interface Mensaje {
 /** Preguntas para arrancar. Son las que se hacen mirando esta pantalla. */
 const SUGERENCIAS = [
   '¿Cómo venimos este mes?',
-  '¿Qué libro está peor y qué hago?',
+  '¿Qué cuenta está peor y qué hago?',
   '¿Baby Caleb está dando o lo estamos financiando?',
   '¿Ya podemos invertir algo o todavía no?',
 ];

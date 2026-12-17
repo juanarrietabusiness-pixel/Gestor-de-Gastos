@@ -38,10 +38,10 @@ const GRUPOS: { titulo: string; opciones: Opcion[] }[] = [
   {
     titulo: 'Ajustes',
     opciones: [
-      { id: 'libros', titulo: 'Libros y categorías', texto: 'Categorías, deducibles y clientes', icono: 'layers' },
-      { id: 'personas', titulo: 'Personas y permisos', texto: 'Quién entra y qué libros ve', icono: 'users', soloDueno: true },
+      { id: 'libros', titulo: 'Cuentas y categorías', texto: 'Categorías, deducibles y clientes', icono: 'layers' },
+      { id: 'personas', titulo: 'Personas y permisos', texto: 'Quién entra y qué cuentas ve', icono: 'users', soloDueno: true },
       { id: 'bitacora', titulo: 'Bitácora', texto: 'Quién hizo qué y cuándo', icono: 'history', soloDueno: true },
-      { id: 'cuenta', titulo: 'Mi cuenta', texto: 'Contraseña y salir', icono: 'user-cog' },
+      { id: 'cuenta', titulo: 'Mi usuario', texto: 'Contraseña y salir', icono: 'user-cog' },
     ],
   },
 ];

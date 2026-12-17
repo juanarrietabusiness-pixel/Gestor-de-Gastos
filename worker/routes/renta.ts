@@ -1,5 +1,5 @@
 /**
- * Renta: por libro y año, lo que entró y los gastos deducibles con su
+ * Renta: por cuenta y año, lo que entró y los gastos deducibles con su
  * recibo, y la exportación a Excel para el contador.
  *
  * La app prepara; no presenta nada a la DGI.
@@ -47,7 +47,7 @@ export async function datosRenta(env: Env, ctx: Contexto, libroId: string, anio:
   ]);
 
   const nombre = String((libro.results as Fila[])[0]?.nombre ?? '');
-  if (!nombre) throw new ErrorHttp(404, 'Ese libro no existe');
+  if (!nombre) throw new ErrorHttp(404, 'Esa cuenta no existe');
   const lista = movs.results as unknown as FilaMov[];
   const conMovs = new Set(lista.map((m) => m.fecha.slice(0, 7)));
   // Meses que vienen del Excel (sin detalle por categoría) y no tienen movimientos.

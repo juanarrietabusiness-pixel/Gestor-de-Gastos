@@ -1,5 +1,5 @@
 /**
- * Mi cuenta: cambiar la contraseña y salir.
+ * Mi usuario: cambiar la contraseña y salir.
  */
 
 import { useState } from 'react';
@@ -31,7 +31,7 @@ export function Cuenta({ alVolver }: { alVolver: () => void }) {
 
   return (
     <div>
-      <Subencabezado titulo="Mi cuenta" alVolver={alVolver} />
+      <Subencabezado titulo="Mi usuario" alVolver={alVolver} />
       {yo && (
         <Tarjeta className="p-4 mb-4 flex items-center gap-3">
           <Avatar nombre={yo.nombre} color={yo.color} size={44} />

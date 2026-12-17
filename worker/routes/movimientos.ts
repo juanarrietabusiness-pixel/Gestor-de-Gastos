@@ -13,6 +13,7 @@ import {
   anotar, avisar, contexto, dolares, enLibros, exigirAutor, exigirLibro, exigirMesAbierto, type Contexto,
 } from '../acceso.ts';
 import { aMovimiento, type Fila } from '../filas.ts';
+import { buscarTraspasos } from './traspasos.ts';
 import {
   ErrorHttp, cuerpo, entero, fecha, json, nuevoId, periodo, ref, refOpcional, textoOpcional, unoDe,
 } from '../http.ts';
@@ -51,12 +52,12 @@ async function validarReferencias(env: Env, d: DatosMovimiento): Promise<void> {
     env.DB.prepare('SELECT libro_id FROM fuente WHERE id = ?1').bind(d.fuenteId ?? ''),
   ]);
   const c = (cat.results as Fila[])[0];
-  if (d.categoriaId && (!c || c.libro_id !== d.libroId)) throw new ErrorHttp(400, 'Esa categoría no es de ese libro');
+  if (d.categoriaId && (!c || c.libro_id !== d.libroId)) throw new ErrorHttp(400, 'Esa categoría no es de esa cuenta');
   if (d.categoriaId && c && c.tipo !== d.tipo) {
     throw new ErrorHttp(400, d.tipo === 'gasto' ? 'Esa categoría es de ingresos' : 'Esa categoría es de gastos');
   }
   const f = (fuente.results as Fila[])[0];
-  if (d.fuenteId && (!f || f.libro_id !== d.libroId)) throw new ErrorHttp(400, 'Ese cliente o producto no es de ese libro');
+  if (d.fuenteId && (!f || f.libro_id !== d.libroId)) throw new ErrorHttp(400, 'Ese cliente o producto no es de esa cuenta');
 }
 
 export async function crearMovimiento(env: Env, ctx: Contexto, d: DatosMovimiento): Promise<Movimiento> {
@@ -141,7 +142,15 @@ export async function listar(req: Request, env: Env, sesion: Sesion): Promise<Re
     categoriaId: q.get('categoria') || null,
     limite: Number(q.get('limite') ?? 500),
   });
-  return json({ movimientos });
+  // Lo movido entre cuentas va aparte: no es gasto ni ingreso ni tiene categoría.
+  const conTraspasos = !q.get('tipo') && !q.get('categoria');
+  const traspasos = conTraspasos ? await buscarTraspasos(env, ctx, {
+    periodo: q.get('periodo') ? periodo(q.get('periodo'), 'periodo') : null,
+    libroId: q.get('libro') || null,
+    texto,
+    limite: Number(q.get('limite') ?? 500),
+  }) : [];
+  return json({ movimientos, traspasos });
 }
 
 export async function crear(req: Request, env: Env, sesion: Sesion): Promise<Response> {

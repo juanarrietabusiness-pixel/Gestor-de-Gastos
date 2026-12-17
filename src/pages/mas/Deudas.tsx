@@ -120,7 +120,7 @@ function NuevaDeuda({ abierta, alCerrar }: { abierta: boolean; alCerrar: () => v
         <Campo etiqueta={direccion === 'debo' ? '¿A quién?' : '¿Quién?'} value={persona} onChange={(e) => setPersona(e.target.value)} maxLength={60} />
         <Campo etiqueta="Cuánto" inputMode="decimal" value={monto} onChange={(e) => setMonto(e.target.value)} placeholder="0.00" />
         <Campo etiqueta="Por qué (opcional)" value={concepto} onChange={(e) => setConcepto(e.target.value)} maxLength={120} />
-        <Selector etiqueta="Libro" value={libroElegido} onChange={(e) => setLibroId(e.target.value)}>
+        <Selector etiqueta="Cuenta" value={libroElegido} onChange={(e) => setLibroId(e.target.value)}>
           {libros.map((l) => <option key={l.id} value={l.id}>{l.nombre}</option>)}
         </Selector>
       </div>

@@ -22,6 +22,7 @@ import { aAjuste, aCierre, aLibro, aMovimiento, type Fila } from '../filas.ts';
 import { ErrorHttp, cuerpo, entero, json, periodo } from '../http.ts';
 import { asegurarPagos } from '../pagos.ts';
 import { pagosDe } from './recurrentes.ts';
+import { buscarTraspasos } from './traspasos.ts';
 
 const clave = (libroId: string, per: string) => `${libroId}|${per}`;
 
@@ -37,6 +38,8 @@ interface Datos {
    * es lo que pasó en su mismo mes después del ajuste (ingresos − gastos).
    */
   ajustes: (AjusteSaldo & { resto: number })[];
+  /** Lo movido entre cuentas por libro|mes: + lo que llegó, − lo que salió. */
+  traspasos: Map<string, number>;
 }
 
 /** Junta todo lo necesario para armar filas entre dos meses (incluidos). */
@@ -46,7 +49,7 @@ async function juntar(env: Env, ctx: Contexto, desdePer: string, hastaPer: strin
   const desde = `${desdePer}-01`;
   const hasta = `${moverMes(hastaPer, 1)}-01`;
 
-  const [libros, movs, cierres, cerrados, plan, ajustes] = await env.DB.batch([
+  const [libros, movs, cierres, cerrados, plan, ajustes, traspasos] = await env.DB.batch([
     env.DB.prepare(`SELECT * FROM libro WHERE id IN ${enL.sql} ORDER BY orden`).bind(...enL.valores),
     env.DB.prepare(
       `SELECT libro_id, substr(fecha, 1, 7) AS periodo, tipo, SUM(monto) AS total
@@ -61,7 +64,7 @@ async function juntar(env: Env, ctx: Contexto, desdePer: string, hastaPer: strin
     env.DB.prepare(
       `SELECT p.libro_id, p.periodo, r.tipo, SUM(p.monto) AS total
          FROM pago p JOIN recurrente r ON r.id = p.recurrente_id
-        WHERE p.libro_id IN ${enL.sql} AND p.estado != 'omitido'
+        WHERE p.libro_id IN ${enL.sql} AND p.estado != 'omitido' AND r.hacia_libro_id IS NULL
           AND p.periodo IN (${conPlan.map((_, i) => `?${n + 1 + i}`).join(', ') || "''"})
         GROUP BY p.libro_id, p.periodo, r.tipo`,
     ).bind(...enL.valores, ...conPlan),
@@ -73,11 +76,26 @@ async function juntar(env: Env, ctx: Contexto, desdePer: string, hastaPer: strin
             FROM movimiento m
            WHERE m.libro_id = a.libro_id AND substr(m.fecha, 1, 7) = substr(a.fecha, 1, 7)
              AND (m.fecha > a.fecha OR (m.fecha = a.fecha AND m.creado_en > a.creado_en))
+        ), 0) + COALESCE((
+          SELECT SUM(CASE WHEN t.hacia_libro_id = a.libro_id THEN t.monto ELSE -t.monto END)
+            FROM traspaso t
+           WHERE (t.hacia_libro_id = a.libro_id OR t.desde_libro_id = a.libro_id)
+             AND substr(t.fecha, 1, 7) = substr(a.fecha, 1, 7)
+             AND (t.fecha > a.fecha OR (t.fecha = a.fecha AND t.creado_en > a.creado_en))
         ), 0) AS resto
          FROM ajuste_saldo a
         WHERE a.libro_id IN ${enL.sql} AND a.fecha < ?${n + 1}
         ORDER BY a.fecha, a.creado_en`,
     ).bind(...enL.valores, hasta),
+    env.DB.prepare(
+      `SELECT libro_id, periodo, SUM(neto) AS total FROM (
+         SELECT desde_libro_id AS libro_id, substr(fecha, 1, 7) AS periodo, -monto AS neto FROM traspaso
+          WHERE desde_libro_id IN ${enL.sql} AND fecha >= ?${n + 1} AND fecha < ?${n + 2}
+         UNION ALL
+         SELECT hacia_libro_id AS libro_id, substr(fecha, 1, 7) AS periodo, monto AS neto FROM traspaso
+          WHERE hacia_libro_id IN ${enL.sql} AND fecha >= ?${n + 1} AND fecha < ?${n + 2}
+       ) GROUP BY libro_id, periodo`,
+    ).bind(...enL.valores, desde, hasta),
   ]);
 
   const sumar = (filas: Fila[]) => {
@@ -102,6 +120,7 @@ async function juntar(env: Env, ctx: Contexto, desdePer: string, hastaPer: strin
     cerrados: new Set((cerrados.results as Fila[]).map((f) => String(f.periodo))),
     plan: sumar(plan.results as Fila[]),
     ajustes: (ajustes.results as Fila[]).map((f) => ({ ...aAjuste(f), resto: Number(f.resto ?? 0) })),
+    traspasos: new Map((traspasos.results as Fila[]).map((f) => [clave(String(f.libro_id), String(f.periodo)), Number(f.total)])),
   };
 }
 
@@ -110,6 +129,7 @@ function fila(d: Datos, libroId: string, per: string): FilaResumen {
   const cerrado = d.cerrados.has(per);
   const usarCierre = cierre && (cerrado || cierre.origen === 'importado');
   const m = d.movs.get(clave(libroId, per)) ?? { ingresos: 0, gastos: 0 };
+  const movido = (p: string) => d.traspasos.get(clave(libroId, p)) ?? 0;
   const ingresos = usarCierre ? cierre.ingresos : m.ingresos;
   const gastos = usarCierre ? cierre.gastos : m.gastos;
 
@@ -135,6 +155,7 @@ function fila(d: Datos, libroId: string, per: string): FilaResumen {
       for (let p = moverMes(periodoDe(ajuste.fecha), 1); p <= per; p = moverMes(p, 1)) {
         const t = d.movs.get(clave(libroId, p));
         if (t) acumulado += t.ingresos - t.gastos;
+        acumulado += movido(p);
       }
       capital = acumulado;
       estimado = true;
@@ -143,6 +164,7 @@ function fila(d: Datos, libroId: string, per: string): FilaResumen {
       for (let p = moverMes(ultimo.periodo, 1); p <= per; p = moverMes(p, 1)) {
         const t = d.movs.get(clave(libroId, p));
         if (t) acumulado += t.ingresos - t.gastos;
+        acumulado += movido(p);
       }
       capital = acumulado;
       estimado = true;
@@ -160,6 +182,7 @@ function fila(d: Datos, libroId: string, per: string): FilaResumen {
     cerrado,
     origen: usarCierre ? 'cierre' : 'movimientos',
     plan: d.plan.get(clave(libroId, per)) ?? { ingresos: 0, gastos: 0 },
+    traspasos: movido(per),
   };
 }
 
@@ -270,9 +293,12 @@ export async function inicio(req: Request, env: Env, sesion: Sesion): Promise<Re
     repetidosNuevos(env, ctx, per),
   ]);
   const enL = enLibros(ctx, 1);
-  const { results } = await env.DB.prepare(
-    `SELECT * FROM movimiento WHERE libro_id IN ${enL.sql} ORDER BY fecha DESC, creado_en DESC LIMIT 6`,
-  ).bind(...enL.valores).all<Fila>();
+  const [{ results }, traspasosRecientes] = await Promise.all([
+    env.DB.prepare(
+      `SELECT * FROM movimiento WHERE libro_id IN ${enL.sql} ORDER BY fecha DESC, creado_en DESC LIMIT 6`,
+    ).bind(...enL.valores).all<Fila>(),
+    buscarTraspasos(env, ctx, { limite: 6 }),
+  ]);
 
   // El mes anterior quedó sin cerrar: se le recuerda al dueño.
   const anterior = moverMes(per, -1);
@@ -285,6 +311,7 @@ export async function inicio(req: Request, env: Env, sesion: Sesion): Promise<Re
     ...resumen,
     ...pagos,
     recientes: results.map(aMovimiento),
+    traspasosRecientes,
     repetidos,
     anteriorSinCerrar: anteriorSinCerrar ? anterior : null,
   });

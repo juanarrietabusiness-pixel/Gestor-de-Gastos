@@ -85,6 +85,19 @@ export interface Movimiento {
   creadoEn: number;
 }
 
+/** Plata que se mueve de una cuenta a otra. No es gasto ni ingreso. */
+export interface Traspaso {
+  id: string;
+  desdeLibroId: string;
+  haciaLibroId: string;
+  monto: number;
+  fecha: string;
+  nota: string | null;
+  pagoId: string | null;
+  creadoPor: string | null;
+  creadoEn: number;
+}
+
 export interface Recurrente {
   id: string;
   libroId: string;
@@ -101,6 +114,8 @@ export interface Recurrente {
   activo: boolean;
   formula: 'diezmo' | null;
   nota: string | null;
+  /** Si es un gasto que en realidad va a otra cuenta (un ahorro, por ejemplo). */
+  haciaLibroId: string | null;
 }
 
 export interface Pago {
@@ -113,11 +128,14 @@ export interface Pago {
   monto: number;
   estado: EstadoPago;
   movimientoId: string | null;
+  /** El traspaso que se hizo al marcarlo, si el pago fijo va a otra cuenta. */
+  traspasoId: string | null;
   /** Del recurrente, para no tener que cruzar en la pantalla. */
   nombre: string;
   tipo: Tipo;
   categoriaId: string | null;
   fuenteId: string | null;
+  haciaLibroId: string | null;
 }
 
 export interface Abono {
@@ -198,6 +216,8 @@ export interface FilaResumen {
   origen: 'movimientos' | 'cierre';
   /** Lo que dicen los pagos fijos del mes. */
   plan: Totales;
+  /** Lo que entró (+) o salió (−) de esta cuenta movido desde o hacia otra. */
+  traspasos: number;
 }
 
 export type LiveEvent =

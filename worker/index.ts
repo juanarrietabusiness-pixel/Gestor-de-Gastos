@@ -19,6 +19,7 @@ import * as movimientos from './routes/movimientos.ts';
 import * as recurrentes from './routes/recurrentes.ts';
 import * as renta from './routes/renta.ts';
 import * as resumen from './routes/resumen.ts';
+import * as traspasos from './routes/traspasos.ts';
 
 export { HouseholdHub } from './hub.ts';
 
@@ -35,6 +36,7 @@ const RUTAS: Record<string, Partial<Record<string, Handler>>> = {
   '/api/fuentes': { POST: libros.crearFuente },
   '/api/bitacora': { GET: libros.bitacora },
   '/api/movimientos': { GET: movimientos.listar, POST: movimientos.crear },
+  '/api/traspasos': { GET: traspasos.listar, POST: traspasos.crear },
   '/api/recibos': { POST: movimientos.subirRecibo },
   '/api/recurrentes': { GET: recurrentes.listar, POST: recurrentes.crear },
   '/api/pagos': { GET: recurrentes.listarPagos },
@@ -64,6 +66,7 @@ const RUTAS_CON_ID: { prefijo: string; sufijo?: string; metodos: Partial<Record<
   { prefijo: '/api/fuentes/', metodos: { PUT: libros.editarFuente } },
   { prefijo: '/api/permisos/', metodos: { PUT: libros.guardarPermisos } },
   { prefijo: '/api/movimientos/', metodos: { PUT: movimientos.editar, DELETE: movimientos.borrar } },
+  { prefijo: '/api/traspasos/', metodos: { PUT: traspasos.editar, DELETE: traspasos.borrar } },
   { prefijo: '/api/recibos/', metodos: { GET: movimientos.verRecibo } },
   { prefijo: '/api/recurrentes/', metodos: { PUT: recurrentes.editar } },
   { prefijo: '/api/pagos/', sufijo: '/listo', metodos: { POST: recurrentes.listo } },

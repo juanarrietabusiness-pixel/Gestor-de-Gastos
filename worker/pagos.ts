@@ -122,13 +122,15 @@ export const aPago = (f: Fila): Pago => ({
   monto: Number(f.monto),
   estado: String(f.estado) as Pago['estado'],
   movimientoId: f.movimiento_id ? String(f.movimiento_id) : null,
+  traspasoId: f.traspaso_id ? String(f.traspaso_id) : null,
   nombre: String(f.nombre ?? ''),
   tipo: String(f.tipo ?? 'gasto') as Pago['tipo'],
   categoriaId: f.categoria_id ? String(f.categoria_id) : null,
   fuenteId: f.fuente_id ? String(f.fuente_id) : null,
+  haciaLibroId: f.hacia_libro_id ? String(f.hacia_libro_id) : null,
 });
 
 /** SELECT de pagos con los datos del pago fijo al lado. */
 export const SELECT_PAGOS = `
-  SELECT p.*, r.nombre, r.tipo, r.categoria_id, r.fuente_id
+  SELECT p.*, r.nombre, r.tipo, r.categoria_id, r.fuente_id, r.hacia_libro_id
     FROM pago p JOIN recurrente r ON r.id = p.recurrente_id`;

@@ -1,5 +1,5 @@
 /**
- * "Ajustar saldo de hoy": anotar lo que dice el banco de cada libro, sin
+ * "Ajustar saldo de hoy": anotar lo que dice el banco de cada cuenta, sin
  * cerrar el mes. Desde ahí, "En el banco" suma solo lo que pase después.
  *
  * Los campos arrancan vacíos a propósito, igual que en el cierre: el número
@@ -53,7 +53,7 @@ export function HojaSaldo({ abierta, alCerrar, libros, filas, ajustes, pendiente
       setSaldos({});
       alCerrar();
       tocar();
-      avisar(cuantos === 1 ? 'Saldo de hoy guardado' : `Saldo de hoy guardado en ${cuantos} libros`, 'ok', () => {
+      avisar(cuantos === 1 ? 'Saldo de hoy guardado' : `Saldo de hoy guardado en ${cuantos} cuentas`, 'ok', () => {
         void Promise.all(r.ajustes.map((a) => del(`/api/ajustes/${a.id}`)))
           .then(() => { tocar(); avisar('Ajuste deshecho'); })
           .catch((e) => avisar(e instanceof Error ? e.message : 'No se pudo deshacer', 'error'));
@@ -96,7 +96,7 @@ export function HojaSaldo({ abierta, alCerrar, libros, filas, ajustes, pendiente
       }
     >
       <p className="t-fila txt-2 mb-4">
-        Escribe lo que dice el banco hoy. Desde ahí la app suma lo que registren después. No cierra ni cambia ningún mes, y puedes llenar solo un libro.
+        Escribe lo que dice el banco hoy. Desde ahí la app suma lo que registren después. No cierra ni cambia ningún mes, y puedes llenar solo una cuenta.
       </p>
 
       {pendientes.length > 0 && (

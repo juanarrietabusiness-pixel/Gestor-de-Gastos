@@ -1,6 +1,6 @@
 /**
- * Personas y permisos (solo el dueño): quién entra a la app y qué libros ve.
- * La otra persona registra y ve solo los libros que tenga marcados.
+ * Personas y permisos (solo el dueño): quién entra a la app y qué cuentas ve.
+ * La otra persona registra y ve solo las cuentas que tenga marcadas.
  */
 
 import { useState } from 'react';
@@ -52,10 +52,10 @@ function TarjetaPersona({ persona }: { persona: Persona }) {
         <span className="t-nota font-semibold rounded-full px-2.5 py-1 superficie-2 txt-2">{esDueno ? 'Dueño' : 'Registra'}</span>
       </div>
       {esDueno ? (
-        <p className="t-nota txt-2">Ve todos los libros, cierra los meses y ve la bitácora.</p>
+        <p className="t-nota txt-2">Ve todas las cuentas, cierra los meses y ve la bitácora.</p>
       ) : (
         <>
-          <p className="t-nota txt-2 mb-2">Libros que ve y donde puede registrar:</p>
+          <p className="t-nota txt-2 mb-2">Cuentas que ve y donde puede registrar:</p>
           <div className="space-y-1.5">
             {libros.map((l) => {
               const ve = persona.libros.includes(l.id);
@@ -107,13 +107,13 @@ function Invitar() {
   return (
     <Tarjeta className="p-4">
       <h2 className="t-seccion font-semibold txt mb-1">Sumar a tu esposa</h2>
-      <p className="t-nota txt-2 mb-4">Crea su cuenta aquí y dile su email y contraseña. Después la puede cambiar en Más → Mi cuenta.</p>
+      <p className="t-nota txt-2 mb-4">Crea su usuario aquí y dile su email y contraseña. Después la puede cambiar en Más → Mi usuario.</p>
       <div className="space-y-3">
         <Campo etiqueta="Nombre" value={nombre} onChange={(e) => setNombre(e.target.value)} autoComplete="off" />
         <Campo etiqueta="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="off" placeholder="su@email.com" />
         <Campo etiqueta="Contraseña (mínimo 8)" type="password" value={pass} onChange={(e) => setPass(e.target.value)} autoComplete="new-password" />
         <div>
-          <span className="block t-nota font-medium txt-2 mb-1.5">Libros que verá</span>
+          <span className="block t-nota font-medium txt-2 mb-1.5">Cuentas que verá</span>
           <div className="flex flex-wrap gap-2">
             {libros.map((l) => {
               const si = elegidos.includes(l.id);
@@ -131,7 +131,7 @@ function Invitar() {
           </div>
         </div>
         <Boton className="w-full min-h-12" disabled={!valido || enviando} onClick={() => void invitar()}>
-          <Icono nombre="user-plus" size={18} /> Crear su cuenta
+          <Icono nombre="user-plus" size={18} /> Crear su usuario
         </Boton>
       </div>
     </Tarjeta>

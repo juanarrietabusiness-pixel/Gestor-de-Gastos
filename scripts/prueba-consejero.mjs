@@ -143,7 +143,7 @@ try {
 
   const instrucciones = p1.system?.[0]?.text ?? '';
   comprobar(instrucciones.includes('Juancito Ads') && instrucciones.includes('Baby Caleb') && instrucciones.includes('Hogar'),
-    'las instrucciones hablan de los tres libros');
+    'las instrucciones hablan de las cuentas');
   comprobar(!instrucciones.includes('Bukoflow') && !instrucciones.includes('Panaclaw'), 'y nada de los libros de Abrinay');
 
   const contexto = p1.system?.[1];
@@ -182,7 +182,7 @@ try {
   comprobar(!datosElla.pendientes.some((p) => p.libro === 'Juancito Ads'), 'ni sus pagos pendientes');
   comprobar(ctxElla.includes('"quienPregunta":"Yuli"') && ctxElla.includes('4321'), 'pero sí sus libros, con su gasto en Hogar');
   const resElla = String(recibido[1]?.messages?.[2]?.content?.[0]?.content ?? '');
-  comprobar(resElla.startsWith('No existe el libro') && resElla.endsWith('Los que hay: Baby Caleb, Hogar.'),
+  comprobar(resElla.startsWith('No existe la cuenta') && resElla.endsWith('Las que hay: Baby Caleb, Hogar.'),
     `la herramienta tampoco se lo da: «${resElla.slice(0, 80)}»`);
   const sinFiltro = await preguntar(esposa, '¿Qué hay del camarógrafo?', [
     actoHerramienta({ texto: 'Sebastián' }),

@@ -1,10 +1,10 @@
 /**
- * Resumen: cómo va cada libro y todos juntos, por mes o por año.
+ * Resumen: cómo va cada cuenta y todas juntas, por mes o por año.
  *
  * - Mes: entró, salió, ganancia y banco, contra el mes anterior.
  * - A dónde va cada dólar: gastos por categoría.
  * - Pagos fijos nuevos, cambiados o cancelados.
- * - Cerrar el mes (solo el dueño): saldo del banco por libro, diezmo y generosidad.
+ * - Cerrar el mes (solo el dueño): saldo del banco por cuenta, diezmo y generosidad.
  * - Año: los doce meses en una tabla.
  */
 
@@ -153,6 +153,9 @@ function VistaMes({ alIr, cierreAbierto, alCerrarCierre }: {
                   <div className="flex flex-wrap gap-x-4 gap-y-1 t-nota txt-2">
                     <span>Entró <Dinero c={f.ingresos} className="txt font-medium" /></span>
                     <span>Salió <Dinero c={f.gastos} className="txt font-medium" /></span>
+                    {(f.traspasos ?? 0) !== 0 && (
+                      <span>Movido <Dinero c={f.traspasos} signo className="txt font-medium" /></span>
+                    )}
                     {f.capital !== null && (
                       <span>Banco <Dinero c={f.capital} className="txt font-medium" />{f.capitalEstimado ? ' (est.)' : ''}</span>
                     )}
@@ -297,7 +300,7 @@ function Cifra({ titulo, valor, anterior, tono, alReves }: {
   );
 }
 
-/** Cerrar el mes: el saldo del banco de cada libro, y listo. */
+/** Cerrar el mes: el saldo del banco de cada cuenta, y listo. */
 function HojaCierre({ abierta, d, alCerrar }: { abierta: boolean; d: DatosMes; alCerrar: () => void }) {
   const { avisar, tocar, setPeriodo } = useApp();
   const libros = d.libros.filter((l) => !l.archivado);
@@ -345,7 +348,7 @@ function HojaCierre({ abierta, d, alCerrar }: { abierta: boolean; d: DatosMes; a
       }
     >
       <p className="t-fila txt-2 mb-4">
-        Escribe cuánto hay en el banco de cada libro hoy. Con eso queda guardado el mes y se abre el siguiente con sus pagos fijos.
+        Escribe cuánto hay en el banco de cada cuenta hoy. Con eso queda guardado el mes y se abre el siguiente con sus pagos fijos.
       </p>
       <div className="space-y-4">
         {libros.map((l) => {
@@ -363,6 +366,7 @@ function HojaCierre({ abierta, d, alCerrar }: { abierta: boolean; d: DatosMes; a
               </div>
               <p className="t-nota txt-3 mb-2">
                 Entró {dinero(f?.ingresos ?? 0)} · salió {dinero(f?.gastos ?? 0)}
+                {(f?.traspasos ?? 0) !== 0 && <> · movido {dinero(f!.traspasos, true)}</>}
               </p>
               <Campo
                 etiqueta="Saldo en el banco hoy"

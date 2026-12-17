@@ -1,5 +1,5 @@
 /**
- * Renta y Excel: lo del año de cada libro, listo para el contador.
+ * Renta y Excel: lo del año de cada cuenta, listo para el contador.
  * La app solo prepara; nada se envía a la DGI.
  */
 
@@ -95,7 +95,7 @@ export function Renta({ alVolver }: { alVolver: () => void }) {
           )}
 
           <p className="t-nota txt-3 text-center px-4">
-            Esto es una ayuda para el contador. Qué es deducible se decide en Libros y categorías. Nada se envía a la DGI.
+            Esto es una ayuda para el contador. Qué es deducible se decide en Cuentas y categorías. Nada se envía a la DGI.
           </p>
         </>
       )}

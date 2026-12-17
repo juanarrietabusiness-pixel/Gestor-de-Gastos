@@ -29,7 +29,7 @@ export async function contexto(env: Env, sesion: Sesion): Promise<Contexto> {
 }
 
 export function exigirLibro(ctx: Contexto, libroId: string): void {
-  if (!ctx.libros.includes(libroId)) throw new ErrorHttp(403, 'No tienes acceso a ese libro');
+  if (!ctx.libros.includes(libroId)) throw new ErrorHttp(403, 'No tienes acceso a esa cuenta');
 }
 
 export function exigirDueno(ctx: Contexto, que = 'Eso'): void {

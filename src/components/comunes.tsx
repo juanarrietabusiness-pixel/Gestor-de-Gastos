@@ -1,12 +1,12 @@
 /**
  * Piezas que se repiten en varias pantallas: montos, el selector de mes, los
- * chips de libro y la fila de un movimiento.
+ * chips de cuenta y la fila de un movimiento.
  */
 
 import type { ReactNode } from 'react';
 import { formatMonto } from '@shared/money';
 import { fechaCorta, hoyPanama, moverMes, nombreMes, periodoDe } from '@shared/quincena';
-import type { Libro, Movimiento } from '@shared/tipos';
+import type { Libro, Movimiento, Traspaso } from '@shared/tipos';
 import { useApp } from '../store/app.tsx';
 import { cn, mayusculaInicial } from '../lib/utils.ts';
 import { Icono } from './ui/base.tsx';
@@ -84,14 +84,17 @@ export function PuntoLibro({ libro, size = 8 }: { libro?: Libro; size?: number }
   );
 }
 
-/** Chips para elegir libro: Todos · Juancito Ads · Baby Caleb · Hogar. */
-export function ChipsLibro({ valor, alCambiar, conTodos = true, className }: {
+/** Chips para elegir cuenta: Todos · Juancito Ads · Baby Caleb · Hogar. */
+export function ChipsLibro({ valor, alCambiar, conTodos = true, excluir, className }: {
   valor: string | null;
   alCambiar: (id: string | null) => void;
   conTodos?: boolean;
+  /** Una cuenta que no se ofrece (la de "sale de", al mover plata). */
+  excluir?: string;
   className?: string;
 }) {
-  const { libros } = useApp();
+  const { libros: todos } = useApp();
+  const libros = excluir ? todos.filter((l) => l.id !== excluir) : todos;
   if (libros.length <= 1 && conTodos) return null;
   return (
     <div className={cn('flex gap-2 overflow-x-auto sin-barra -mx-4 px-4 py-0.5 lg:flex-wrap lg:mx-0 lg:px-0', className)}>
@@ -195,6 +198,50 @@ export function FilaMovimiento({ m, onClick, mostrarLibro = true }: {
       </div>
     </button>
   );
+}
+
+/**
+ * Plata movida de una cuenta a otra. No es gasto ni ingreso: va en gris. Si se
+ * está mirando una sola cuenta, lleva el signo de lo que le pasó a esa cuenta.
+ */
+export function FilaTraspaso({ t, onClick, libroActivo }: {
+  t: Traspaso; onClick?: () => void; libroActivo?: string | null;
+}) {
+  const { libro, persona, base } = useApp();
+  const desde = libro(t.desdeLibroId)?.nombre ?? 'otra cuenta';
+  const hacia = libro(t.haciaLibroId)?.nombre ?? 'otra cuenta';
+  const quien = persona(t.creadoPor);
+  const otro = quien && quien.id !== base?.yo.id;
+  const ruta = `${desde} → ${hacia}`;
+  const detalle = [t.nota ? ruta : 'Movido entre cuentas', otro ? quien.nombre : null].filter(Boolean).join(' · ');
+  const signo = libroActivo === t.desdeLibroId ? '−' : libroActivo === t.haciaLibroId ? '+' : '';
+  return (
+    <button onClick={onClick} className="w-full flex items-center gap-3 py-2.5 text-left active:opacity-60">
+      <div className="w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 superficie-2 txt-2">
+        <Icono nombre="arrow-left-right" size={18} />
+      </div>
+      <div className="flex-1 min-w-0">
+        <p className="t-fila font-medium txt truncate">{t.nota || ruta}</p>
+        <p className="t-nota txt-3 truncate">{detalle}</p>
+      </div>
+      <div className="text-right shrink-0">
+        <p className="t-fila font-semibold tabular txt-2">{signo}{dinero(t.monto)}</p>
+        <p className="t-nota txt-3">{fechaCorta(t.fecha)}</p>
+      </div>
+    </button>
+  );
+}
+
+/** Lo de una lista: un movimiento o un traspaso. */
+export type Renglon = { clase: 'mov'; m: Movimiento } | { clase: 'tras'; t: Traspaso };
+
+/** Mezcla movimientos y traspasos del más nuevo al más viejo. */
+export function mezclar(movs: Movimiento[], tras: Traspaso[]): Renglon[] {
+  const r: (Renglon & { fecha: string; creadoEn: number })[] = [
+    ...movs.map((m) => ({ clase: 'mov' as const, m, fecha: m.fecha, creadoEn: m.creadoEn })),
+    ...tras.map((t) => ({ clase: 'tras' as const, t, fecha: t.fecha, creadoEn: t.creadoEn })),
+  ];
+  return r.sort((a, b) => (a.fecha === b.fecha ? b.creadoEn - a.creadoEn : a.fecha < b.fecha ? 1 : -1));
 }
 
 /** Título de sección dentro de una pantalla. */
