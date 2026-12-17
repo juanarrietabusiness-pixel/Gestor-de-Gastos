@@ -207,7 +207,7 @@ limpia (borrar `.wrangler/state` antes de cada una):
 | `prueba-fase5.mjs` | El Excel anual de renta abre bien (openpyxl y LibreOffice) |
 | `prueba-ajuste.mjs` | Ajustar el saldo de hoy: el estimado, los permisos y el cierre |
 | `prueba-pagos-fijos.mjs` | Cambiar, cancelar y renombrar desde Claude, con el caso real de Juancito: sin duplicar lo ya cobrado |
-| `prueba-cuentas.mjs` | Crear cuentas (como la de ahorro): sus categorías, el saldo de hoy, el patrimonio, los permisos y los nombres repetidos |
+| `prueba-cuentas.mjs` | Crear cuentas (como la de ahorro): sus categorías, el saldo de hoy, el patrimonio, que la vean los dos y los nombres repetidos |
 | `prueba-consejero.mjs` | El consejero contra un Claude de mentira, sin gastar |
 
 ```bash

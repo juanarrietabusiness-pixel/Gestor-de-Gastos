@@ -1,5 +1,6 @@
 /**
- * Crear cuentas nuevas (por ejemplo, la de ahorro) y que sumen al patrimonio.
+ * Crear cuentas nuevas (por ejemplo, la de ahorro), que sumen al patrimonio
+ * y que las vean los dos.
  *
  *   node scripts/prueba-cuentas.mjs http://127.0.0.1:8805   (base limpia)
  */
@@ -54,10 +55,17 @@ await juan.post('/api/libros', nueva({ nombre: 'Inversiones', tipo: 'acciones' }
 comprobar(true, 'un tipo que no existe se rechaza');
 await esposa.post('/api/libros', nueva({ nombre: 'Mi ahorro', tipo: 'ahorro' }), { esperar: 403 });
 comprobar(true, 'Yuli no puede crear cuentas');
-const deElla = await esposa.get('/api/base');
-comprobar(!deElla.libros.some((l) => l.id === A), 'y no ve la cuenta de ahorro de Juan si no se la comparte');
 
-console.log('5. Queda en la bitácora');
+console.log('5. Las cuentas nuevas las ven los dos');
+const deElla = await esposa.get('/api/base');
+comprobar(deElla.libros.some((l) => l.id === A), 'Yuli ve la cuenta de ahorro');
+const deEllaInicio = await esposa.get(`/api/inicio?periodo=${mes}`);
+igual(deEllaInicio.filas.find((f) => f.libroId === A)?.capital, 370000, 'y ve los mismos $3,700');
+await esposa.post('/api/movimientos', { libroId: A, tipo: 'ingreso', monto: 5000, fecha: hoy, categoriaId: deposito.id, nota: 'Lo que ahorró Yuli' });
+inicio = await juan.get(`/api/inicio?periodo=${mes}`);
+igual(inicio.filas.find((f) => f.libroId === A)?.capital, 375000, 'puede registrar un depósito y Juan lo ve');
+
+console.log('6. Queda en la bitácora');
 const { entradas } = await juan.get('/api/bitacora');
 comprobar(entradas.some((e) => /Ahorro/.test(e.detalle ?? '')), 'la bitácora dice que se creó');
 

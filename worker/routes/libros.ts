@@ -119,6 +119,11 @@ export async function crearLibro(req: Request, env: Env, sesion: Sesion): Promis
       `INSERT INTO categoria (id, libro_id, nombre, tipo, grupo, deducible, icono, orden, archivado, creado_en)
        VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7, 0, ?8)`,
     ).bind(nuevoId(), id, nombre, tipo, grupo, icono, orden, Date.now())),
+    // Las cuentas nuevas las ven los dos: la pareja la ve y registra en ella como el dueño.
+    env.DB.prepare(
+      `INSERT OR IGNORE INTO permiso (member_id, libro_id)
+       SELECT id, ?2 FROM member WHERE household_id = ?1 AND rol = 'miembro'`,
+    ).bind(ctx.householdId, id),
     anotar(env, ctx, 'libro.crear', `Creó el libro ${d.nombre}`, id),
   ]);
   await avisar(env, ctx, 'base');
