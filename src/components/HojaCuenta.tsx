@@ -12,7 +12,7 @@ import { post } from '../api/client.ts';
 import { useApp } from '../store/app.tsx';
 import { cn } from '../lib/utils.ts';
 import { Boton, Campo, Ficha, Hoja, Icono, SelectorColor, SelectorIcono } from './ui/base.tsx';
-import { dinero } from './comunes.tsx';
+import { DeQuienEs, dinero } from './comunes.tsx';
 
 const TIPOS: { valor: TipoLibro; titulo: string; texto: string; icono: string; color: string }[] = [
   { valor: 'ahorro', titulo: 'Ahorro', texto: 'Plata guardada. Suma al patrimonio.', icono: 'piggy-bank', color: '#0ea5e9' },
@@ -23,12 +23,14 @@ const TIPOS: { valor: TipoLibro; titulo: string; texto: string; icono: string; c
 export function HojaCuenta({ abierta, alCerrar, alCrear }: {
   abierta: boolean; alCerrar: () => void; alCrear?: (id: string) => void;
 }) {
-  const { avisar, recargarBase, tocar } = useApp();
+  const { avisar, recargarBase, tocar, libro } = useApp();
   const [tipo, setTipo] = useState<TipoLibro>('ahorro');
   const [nombre, setNombre] = useState('');
   const [color, setColor] = useState(TIPOS[0].color);
   const [icono, setIcono] = useState(TIPOS[0].icono);
   const [saldo, setSaldo] = useState('');
+  /** Solo para un ahorro: el negocio al que pertenece, o null si es de la casa. */
+  const [deLibroId, setDeLibroId] = useState<string | null>(null);
   const [masOpciones, setMasOpciones] = useState(false);
   const [guardando, setGuardando] = useState(false);
   const [abiertaAntes, setAbiertaAntes] = useState(false);
@@ -38,7 +40,7 @@ export function HojaCuenta({ abierta, alCerrar, alCrear }: {
     setAbiertaAntes(abierta);
     if (abierta) {
       setTipo('ahorro'); setNombre(''); setColor(TIPOS[0].color); setIcono(TIPOS[0].icono);
-      setSaldo(''); setMasOpciones(false); setGuardando(false);
+      setSaldo(''); setDeLibroId(null); setMasOpciones(false); setGuardando(false);
     }
   }
 
@@ -51,11 +53,13 @@ export function HojaCuenta({ abierta, alCerrar, alCrear }: {
     try {
       const { id } = await post<{ id: string }>('/api/libros', {
         nombre: nombre.trim(), tipo, color, icono, diezmoBase: null, diezmoBp: 1200, generosidadBp: 0,
+        deLibroId: tipo === 'ahorro' ? deLibroId : null,
       });
       if (saldoC !== null) await post('/api/ajustes', { saldos: { [id]: saldoC } });
       await recargarBase();
       tocar();
-      avisar(saldoC !== null ? `Cuenta ${nombre.trim()} creada con ${dinero(saldoC)}` : `Cuenta ${nombre.trim()} creada`);
+      const de = tipo === 'ahorro' && deLibroId ? ` (ahorro de ${libro(deLibroId)?.nombre ?? 'un negocio'})` : '';
+      avisar(saldoC !== null ? `Cuenta ${nombre.trim()}${de} creada con ${dinero(saldoC)}` : `Cuenta ${nombre.trim()}${de} creada`);
       alCrear?.(id);
       alCerrar();
     } catch (e) {
@@ -99,12 +103,13 @@ export function HojaCuenta({ abierta, alCerrar, alCrear }: {
       <div className="space-y-4">
         <Campo
           etiqueta="Nombre"
-          placeholder={tipo === 'ahorro' ? 'Ej.: Ahorro, Fondo de emergencia' : tipo === 'negocio' ? 'Ej.: Panaclaw' : 'Ej.: Casa de playa'}
+          placeholder={tipo === 'ahorro' ? (deLibroId ? `Ej.: Ahorro ${libro(deLibroId)?.nombre ?? ''}` : 'Ej.: Ahorro, Fondo de emergencia') : tipo === 'negocio' ? 'Ej.: Panaclaw' : 'Ej.: Casa de playa'}
           value={nombre}
           onChange={(e) => setNombre(e.target.value)}
           maxLength={40}
           autoFocus
         />
+        {tipo === 'ahorro' && <DeQuienEs valor={deLibroId} alCambiar={setDeLibroId} />}
         <div>
           <Campo
             etiqueta="¿Cuánto hay hoy? (opcional)"

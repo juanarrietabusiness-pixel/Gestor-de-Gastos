@@ -15,7 +15,8 @@ import { hoyPanama, rangoMes } from '../../shared/quincena.ts';
 import {
   anotar, avisar, contexto, dolares, enLibros, exigirAutor, exigirLibro, exigirMesAbierto, type Contexto,
 } from '../acceso.ts';
-import { aTraspaso, type Fila } from '../filas.ts';
+import { claseTraspaso, FRASE_CLASE } from '../../shared/cuentas.ts';
+import { SELECT_TRASPASO, aLibro, aTraspaso, type Fila } from '../filas.ts';
 import { ErrorHttp, cuerpo, entero, fecha, json, nuevoId, periodo, ref, textoOpcional } from '../http.ts';
 
 export interface DatosTraspaso {
@@ -38,21 +39,29 @@ export function leerTraspaso(body: Record<string, unknown>): DatosTraspaso {
   return d;
 }
 
-async function nombres(env: Env, ids: string[]): Promise<Map<string, string>> {
+type Cuentas = Map<string, ReturnType<typeof aLibro>>;
+
+async function cuentas(env: Env, ids: string[]): Promise<Cuentas> {
   const { results } = await env.DB.prepare(
-    `SELECT id, nombre FROM libro WHERE id IN (${ids.map((_, i) => `?${i + 1}`).join(', ')})`,
-  ).bind(...ids).all<{ id: string; nombre: string }>();
-  return new Map(results.map((r) => [r.id, r.nombre]));
+    `SELECT * FROM libro WHERE id IN (${ids.map((_, i) => `?${i + 1}`).join(', ')})`,
+  ).bind(...ids).all<Fila>();
+  return new Map(results.map((r) => [String(r.id), aLibro(r)]));
 }
 
-const detalle = (n: Map<string, string>, d: DatosTraspaso) =>
-  `${dolares(d.monto)} de ${n.get(d.desdeLibroId) ?? 'otra cuenta'} a ${n.get(d.haciaLibroId) ?? 'otra cuenta'}${d.nota ? ` (${d.nota})` : ''}`;
+/** «$700.00 de Baby Caleb a Ahorro (nota) · retiro de los dueños» */
+function detalle(c: Cuentas, d: DatosTraspaso): string {
+  const desde = c.get(d.desdeLibroId);
+  const hacia = c.get(d.haciaLibroId);
+  const clase = desde && hacia ? claseTraspaso(desde, hacia) : 'transferencia';
+  return `${dolares(d.monto)} de ${desde?.nombre ?? 'otra cuenta'} a ${hacia?.nombre ?? 'otra cuenta'}`
+    + `${d.nota ? ` (${d.nota})` : ''}${clase === 'transferencia' ? '' : ` · ${FRASE_CLASE[clase]}`}`;
+}
 
 export async function crearTraspaso(env: Env, ctx: Contexto, d: DatosTraspaso): Promise<Traspaso> {
   exigirLibro(ctx, d.desdeLibroId);
   exigirLibro(ctx, d.haciaLibroId);
   await exigirMesAbierto(env, ctx.householdId, d.fecha);
-  const n = await nombres(env, [d.desdeLibroId, d.haciaLibroId]);
+  const n = await cuentas(env, [d.desdeLibroId, d.haciaLibroId]);
   const id = nuevoId();
   const t = Date.now();
   await env.DB.batch([
@@ -63,7 +72,7 @@ export async function crearTraspaso(env: Env, ctx: Contexto, d: DatosTraspaso): 
     ).bind(id, ctx.householdId, d.desdeLibroId, d.haciaLibroId, d.monto, d.fecha, d.nota, ctx.memberId, t),
     anotar(env, ctx, 'traspaso.crear', `Movió ${detalle(n, d)}`, d.desdeLibroId),
   ]);
-  const fila = await env.DB.prepare('SELECT * FROM traspaso WHERE id = ?1').bind(id).first<Fila>();
+  const fila = await env.DB.prepare(`${SELECT_TRASPASO} WHERE t.id = ?1`).bind(id).first<Fila>();
   return aTraspaso(fila!);
 }
 
@@ -95,9 +104,7 @@ export async function buscarTraspasos(env: Env, ctx: Contexto, f: FiltroTraspaso
   }
   const limite = Math.min(Math.max(f.limite ?? 500, 1), 2000);
   const { results } = await env.DB.prepare(
-    `SELECT t.* FROM traspaso t
-       JOIN libro d ON d.id = t.desde_libro_id
-       JOIN libro h ON h.id = t.hacia_libro_id
+    `${SELECT_TRASPASO}
       WHERE ${cond.join(' AND ')}
       ORDER BY t.fecha DESC, t.creado_en DESC
       LIMIT ${limite}`,
@@ -106,7 +113,7 @@ export async function buscarTraspasos(env: Env, ctx: Contexto, f: FiltroTraspaso
 }
 
 async function traerPropio(env: Env, ctx: Contexto, id: string): Promise<Traspaso> {
-  const fila = await env.DB.prepare('SELECT * FROM traspaso WHERE id = ?1 AND household_id = ?2')
+  const fila = await env.DB.prepare(`${SELECT_TRASPASO} WHERE t.id = ?1 AND t.household_id = ?2`)
     .bind(id, ctx.householdId).first<Fila>();
   if (!fila) throw new ErrorHttp(404, 'Esa plata movida ya no existe');
   const t = aTraspaso(fila);
@@ -122,7 +129,7 @@ export async function editarTraspaso(env: Env, ctx: Contexto, id: string, d: Dat
   exigirLibro(ctx, d.desdeLibroId);
   exigirLibro(ctx, d.haciaLibroId);
   await exigirMesAbierto(env, ctx.householdId, d.fecha);
-  const n = await nombres(env, [d.desdeLibroId, d.haciaLibroId]);
+  const n = await cuentas(env, [d.desdeLibroId, d.haciaLibroId]);
   await env.DB.batch([
     env.DB.prepare(
       `UPDATE traspaso SET desde_libro_id = ?1, hacia_libro_id = ?2, monto = ?3, fecha = ?4, nota = ?5, editado_en = ?6
@@ -133,13 +140,13 @@ export async function editarTraspaso(env: Env, ctx: Contexto, id: string, d: Dat
     anotar(env, ctx, 'traspaso.cambiar', `Cambió lo movido de ${dolares(antes.monto)}: ahora ${detalle(n, d)}`,
       d.desdeLibroId),
   ]);
-  const fila = await env.DB.prepare('SELECT * FROM traspaso WHERE id = ?1').bind(id).first<Fila>();
+  const fila = await env.DB.prepare(`${SELECT_TRASPASO} WHERE t.id = ?1`).bind(id).first<Fila>();
   return aTraspaso(fila!);
 }
 
 export async function borrarTraspaso(env: Env, ctx: Contexto, id: string): Promise<void> {
   const t = await traerPropio(env, ctx, id);
-  const n = await nombres(env, [t.desdeLibroId, t.haciaLibroId]);
+  const n = await cuentas(env, [t.desdeLibroId, t.haciaLibroId]);
   await env.DB.batch([
     // Si era el pago de un pago fijo, vuelve a quedar pendiente.
     env.DB.prepare(

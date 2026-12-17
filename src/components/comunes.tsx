@@ -6,6 +6,7 @@
 import type { ReactNode } from 'react';
 import { formatMonto } from '@shared/money';
 import { fechaCorta, hoyPanama, moverMes, nombreMes, periodoDe } from '@shared/quincena';
+import { CASA, NOMBRE_CLASE, claseTraspaso, duenoDe, type ClaseTraspaso } from '@shared/cuentas';
 import type { Libro, Movimiento, Traspaso } from '@shared/tipos';
 import { useApp } from '../store/app.tsx';
 import { cn, mayusculaInicial } from '../lib/utils.ts';
@@ -213,16 +214,19 @@ export function FilaTraspaso({ t, onClick, libroActivo }: {
   const quien = persona(t.creadoPor);
   const otro = quien && quien.id !== base?.yo.id;
   const ruta = `${desde} → ${hacia}`;
-  const detalle = [t.nota ? ruta : 'Movido entre cuentas', otro ? quien.nombre : null].filter(Boolean).join(' · ');
+  const detalle = [t.nota ? ruta : null, otro ? quien.nombre : null].filter(Boolean).join(' · ');
   const signo = libroActivo === t.desdeLibroId ? '−' : libroActivo === t.haciaLibroId ? '+' : '';
+  const clase = t.clase ?? 'transferencia';
   return (
     <button onClick={onClick} className="w-full flex items-center gap-3 py-2.5 text-left active:opacity-60">
       <div className="w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 superficie-2 txt-2">
-        <Icono nombre="arrow-left-right" size={18} />
+        <Icono nombre={ICONO_CLASE[clase]} size={18} />
       </div>
       <div className="flex-1 min-w-0">
         <p className="t-fila font-medium txt truncate">{t.nota || ruta}</p>
-        <p className="t-nota txt-3 truncate">{detalle}</p>
+        <p className="t-nota txt-3 truncate">
+          <EtiquetaClase clase={clase} />{detalle && <> · {detalle}</>}
+        </p>
       </div>
       <div className="text-right shrink-0">
         <p className="t-fila font-semibold tabular txt-2">{signo}{dinero(t.monto)}</p>
@@ -230,6 +234,103 @@ export function FilaTraspaso({ t, onClick, libroActivo }: {
       </div>
     </button>
   );
+}
+
+const ICONO_CLASE: Record<ClaseTraspaso, string> = {
+  transferencia: 'arrow-left-right',
+  retiro: 'hand-coins',
+  aporte: 'hand-coins',
+  entre_negocios: 'arrow-left-right',
+};
+
+/** «Retiro», «Transferencia»…: lo que es una plata movida. El retiro resalta. */
+export function EtiquetaClase({ clase }: { clase: ClaseTraspaso }) {
+  return (
+    <span className={cn(clase === 'retiro' && 'font-medium text-amber-700 dark:text-amber-400')}>
+      {NOMBRE_CLASE[clase]}
+    </span>
+  );
+}
+
+/**
+ * Qué va a pasar al mover plata de una cuenta a otra, en una frase. Lo dice
+ * antes de guardar, así nadie tiene que elegir la etiqueta.
+ */
+export function explicarMover(
+  clase: ClaseTraspaso, desde: Libro | undefined, hacia: Libro | undefined, nombreDe: (id: string) => string | undefined,
+): { titulo: string; texto: string } {
+  const a = desde?.nombre ?? 'una cuenta';
+  const b = hacia?.nombre ?? 'otra';
+  if (clase === 'retiro') {
+    return { titulo: 'Retiro de los dueños', texto: `Sale de ${a} para ustedes. No es gasto ni baja la ganancia del mes; queda anotado como retiro.` };
+  }
+  if (clase === 'aporte') {
+    return { titulo: 'Aporte de los dueños', texto: `Ustedes le meten plata a ${b}. No es ingreso ni sube la ganancia.` };
+  }
+  if (clase === 'entre_negocios') {
+    return { titulo: 'De un negocio a otro', texto: `Sale de ${a} y entra a ${b}. No es gasto ni ingreso de ninguno.` };
+  }
+  const dueno = desde ? duenoDe(desde) : CASA;
+  return {
+    titulo: 'Transferencia',
+    texto: dueno === CASA
+      ? 'Entre cuentas de la casa. No es gasto ni ganancia: solo baja en una y sube en la otra.'
+      : `Dentro de ${nombreDe(dueno) ?? 'el mismo negocio'}. No es gasto ni ganancia: solo baja en una y sube en la otra.`,
+  };
+}
+
+/**
+ * Un ahorro es de la casa o de un negocio (su reserva). De eso depende si
+ * pasarle plata es una transferencia o un retiro de los dueños.
+ */
+export function DeQuienEs({ valor, alCambiar, excluir }: {
+  valor: string | null; alCambiar: (id: string | null) => void; excluir?: string;
+}) {
+  const { libros } = useApp();
+  const negocios = libros.filter((l) => l.tipo === 'negocio' && l.id !== excluir);
+  if (negocios.length === 0) return null;
+  const negocio = negocios.find((l) => l.id === valor);
+  return (
+    <div>
+      <p className="t-nota font-medium txt-2 mb-1.5 px-1">¿De quién es este ahorro?</p>
+      <div className="flex flex-wrap gap-2 py-0.5">
+        <Chip activo={!negocio} onClick={() => alCambiar(null)}>
+          <Icono nombre="users" size={15} /> De nosotros
+        </Chip>
+        {negocios.map((l) => (
+          <Chip key={l.id} activo={negocio?.id === l.id} onClick={() => alCambiar(l.id)} color={l.color}>
+            <PuntoLibro libro={l} />
+            De {l.nombre}
+          </Chip>
+        ))}
+      </div>
+      <p className="t-nota txt-3 mt-1.5 px-0.5">
+        {negocio
+          ? `Reserva de ${negocio.nombre}. Pasarle plata desde ${negocio.nombre} es una transferencia; sacarla para ustedes, un retiro.`
+          : 'Plata de ustedes. Si le pasas plata desde un negocio, queda como retiro de los dueños.'}
+      </p>
+    </div>
+  );
+}
+
+/**
+ * Qué sería mover plata entre dos cuentas (para un pago fijo que va a otra).
+ * null si alguna no se ve: entonces no se sabe.
+ */
+export function claseEntre(
+  libro: (id: string | null | undefined) => Libro | undefined, desdeId: string, haciaId: string | null,
+): ClaseTraspaso | null {
+  const a = libro(desdeId);
+  const b = haciaId ? libro(haciaId) : undefined;
+  return a && b ? claseTraspaso(a, b) : null;
+}
+
+/**
+ * Lo movido de una cuenta en el mes sin los retiros ni los aportes de los
+ * dueños, que se muestran aparte.
+ */
+export function soloMovido(f: { traspasos?: number; retiros?: number; aportes?: number }): number {
+  return (f.traspasos ?? 0) + (f.retiros ?? 0) - (f.aportes ?? 0);
 }
 
 /** Lo de una lista: un movimiento o un traspaso. */

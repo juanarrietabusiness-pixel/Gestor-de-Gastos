@@ -12,9 +12,10 @@ import { hoyPanama, nombreMes, periodoDe, quincenaDe, fechaCorta } from '@shared
 import { parseMonto, montoPlano } from '@shared/money';
 import type { AjusteSaldo, FilaResumen, Movimiento, Pago, Traspaso } from '@shared/tipos';
 import { post } from '../api/client.ts';
+import { FRASE_CLASE } from '@shared/cuentas';
 import { useApp, useDatos } from '../store/app.tsx';
 import {
-  Cargando, ChipsLibro, Dinero, ErrorCarga, FilaMovimiento, FilaTraspaso, mezclar, PuntoLibro, Seccion, Segmentado, SelectorMes, Variacion, dinero,
+  Cargando, ChipsLibro, Dinero, ErrorCarga, FilaMovimiento, FilaTraspaso, mezclar, PuntoLibro, Seccion, Segmentado, SelectorMes, Variacion, claseEntre, dinero, EtiquetaClase, soloMovido,
 } from '../components/comunes.tsx';
 import { Barra, Boton, Campo, Ficha, Hoja, Icono, Tarjeta } from '../components/ui/base.tsx';
 import { HojaSaldo } from '../components/HojaSaldo.tsx';
@@ -191,7 +192,9 @@ function Contenido({ d, libroActivo, alEditar, alEditarTraspaso, alIr, alNuevaCu
                     <>
                       <span className="t-nota txt-3 tabular">
                         +{dinero(f.ingresos)} −{dinero(f.gastos)}
-                        {(f.traspasos ?? 0) !== 0 && <> · movido {dinero(f.traspasos, true)}</>}
+                        {soloMovido(f) !== 0 && <> · movido {dinero(soloMovido(f), true)}</>}
+                        {(f.retiros ?? 0) > 0 && <> · <span className="text-amber-700 dark:text-amber-400">retiros −{dinero(f.retiros)}</span></>}
+                        {(f.aportes ?? 0) > 0 && <> · aportes +{dinero(f.aportes)}</>}
                       </span>
                       <Dinero c={f.ganancia} className={cn('t-fila font-semibold w-20 text-right', f.ganancia < 0 ? 'text-red-500' : 'txt')} />
                     </>
@@ -352,7 +355,9 @@ function Cuentas({ filas, alNuevaCuenta }: { filas: FilaResumen[]; alNuevaCuenta
                 <Ficha color={l.color} icono={l.icono} size={40} />
                 <div className="min-w-0">
                   <p className="t-fila font-semibold txt truncate">{l.nombre}</p>
-                  <p className="t-nota txt-3">{TIPO_CUENTA[l.tipo]}</p>
+                  <p className="t-nota txt-3 truncate">
+                    {l.tipo === 'ahorro' ? (l.deLibroId ? `Ahorro de ${libro(l.deLibroId)?.nombre ?? 'un negocio'}` : 'Ahorro de nosotros') : TIPO_CUENTA[l.tipo]}
+                  </p>
                 </div>
               </div>
               <p className="t-nota txt-3 mt-4">{ahorro ? 'Ahorrado' : 'En el banco'}{f.capitalEstimado ? ' (estimado)' : ''}</p>
@@ -372,12 +377,22 @@ function Cuentas({ filas, alNuevaCuenta }: { filas: FilaResumen[]; alNuevaCuenta
                 <span className="txt-3">{ahorro ? 'Este mes' : 'Ganancia del mes'}</span>
                 <span className={cn('font-semibold tabular', f.ganancia < 0 ? 'text-red-500' : 'txt')}>{dinero(f.ganancia, true)}</span>
               </div>
-              <div className="mt-1 flex items-center gap-3 t-nota txt-3 tabular">
+              <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 t-nota txt-3 tabular whitespace-nowrap">
                 <span className="flex items-center gap-0.5"><Icono nombre="arrow-down-left" size={12} /> {dinero(f.ingresos)}</span>
                 <span className="flex items-center gap-0.5"><Icono nombre="arrow-up-right" size={12} /> {dinero(f.gastos)}</span>
-                {(f.traspasos ?? 0) !== 0 && (
+                {soloMovido(f) !== 0 && (
                   <span className="flex items-center gap-0.5" title="Movido entre cuentas">
-                    <Icono nombre="arrow-left-right" size={12} /> {dinero(f.traspasos, true)}
+                    <Icono nombre="arrow-left-right" size={12} /> {dinero(soloMovido(f), true)}
+                  </span>
+                )}
+                {(f.retiros ?? 0) > 0 && (
+                  <span className="flex items-center gap-0.5 text-amber-700 dark:text-amber-400" title="Retiros de los dueños">
+                    <Icono nombre="hand-coins" size={12} /> −{dinero(f.retiros)}
+                  </span>
+                )}
+                {(f.aportes ?? 0) > 0 && (
+                  <span className="flex items-center gap-0.5" title="Aportes de los dueños">
+                    <Icono nombre="hand-coins" size={12} /> +{dinero(f.aportes)}
                   </span>
                 )}
               </div>
@@ -484,7 +499,9 @@ function FilaPago({ pago, alElegir }: { pago: Pago; alElegir: (p: Pago) => void 
     try {
       await post(`/api/pagos/${pago.id}/listo`);
       vibrar();
-      const hecho = pago.haciaLibroId ? `Movido a ${libro(pago.haciaLibroId)?.nombre ?? 'otra cuenta'}`
+      const clase = claseEntre(libro, pago.libroId, pago.haciaLibroId);
+      const hecho = pago.haciaLibroId
+        ? `Movido a ${libro(pago.haciaLibroId)?.nombre ?? 'otra cuenta'}${clase && clase !== 'transferencia' ? ` (${FRASE_CLASE[clase]})` : ''}`
         : pago.tipo === 'gasto' ? 'Pagado' : 'Cobrado';
       avisar(`${hecho}: ${pago.nombre} ${dinero(pago.monto)}`, 'ok', async () => {
         await post(`/api/pagos/${pago.id}/deshacer`).catch(() => {});
@@ -502,7 +519,10 @@ function FilaPago({ pago, alElegir }: { pago: Pago; alElegir: (p: Pago) => void 
       <button onClick={() => alElegir(pago)} className="flex-1 min-w-0 flex items-center gap-2.5 text-left active:opacity-60">
         <PuntoLibro libro={l} size={9} />
         <div className="min-w-0">
-          <p className="t-fila font-medium txt truncate">{pago.nombre}</p>
+          <p className="t-fila font-medium txt truncate">
+            {pago.nombre}
+            {claseEntre(libro, pago.libroId, pago.haciaLibroId) === 'retiro' && <span className="t-nota font-normal"> · <EtiquetaClase clase="retiro" /></span>}
+          </p>
           <p className="t-nota txt-3 truncate">
             {fechaCorta(pago.fecha)} · {l?.nombre}
             {pago.haciaLibroId && <> → {libro(pago.haciaLibroId)?.nombre ?? 'otra cuenta'}</>}
@@ -587,7 +607,11 @@ function DetallePago({ pago, alCerrar }: { pago: Pago | null; alCerrar: () => vo
     <Hoja abierta alCerrar={alCerrar} titulo={pago.nombre}>
       <p className="t-fila txt-2 mb-4">
         {libro(pago.libroId)?.nombre}
-        {pago.haciaLibroId && <> → {libro(pago.haciaLibroId)?.nombre ?? 'otra cuenta'}</>} · vence el {fechaCorta(pago.fecha)}
+        {pago.haciaLibroId && <> → {libro(pago.haciaLibroId)?.nombre ?? 'otra cuenta'}</>}
+        {(() => {
+          const c = claseEntre(libro, pago.libroId, pago.haciaLibroId);
+          return c && c !== 'transferencia' ? <> · <EtiquetaClase clase={c} /></> : null;
+        })()} · vence el {fechaCorta(pago.fecha)}
         {pago.quincena ? ` · quincena del ${pago.quincena === 1 ? '15' : '30'}` : ''}
       </p>
       <Campo etiqueta="Monto" inputMode="decimal" value={texto} onChange={(e) => setTexto(e.target.value)} />

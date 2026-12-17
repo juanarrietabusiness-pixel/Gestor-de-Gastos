@@ -7,7 +7,7 @@ import { useState } from 'react';
 import { GRUPOS_GASTO, GRUPO_INGRESO, type Categoria, type Fuente, type Libro, type Tipo, type TipoFuente } from '@shared/tipos';
 import { post, put } from '../../api/client.ts';
 import { useApp } from '../../store/app.tsx';
-import { ChipsLibro, PuntoLibro, Segmentado } from '../../components/comunes.tsx';
+import { ChipsLibro, DeQuienEs, PuntoLibro, Segmentado } from '../../components/comunes.tsx';
 import { Boton, Campo, Hoja, Icono, Selector, SelectorIcono, Tarjeta } from '../../components/ui/base.tsx';
 import { cn } from '../../lib/utils.ts';
 import { Subencabezado } from '../Mas.tsx';
@@ -47,6 +47,7 @@ export function Libros({ alVolver, alNuevaCuenta }: { alVolver: () => void; alNu
             {esDueno && <Boton variante="secundario" className="min-h-9 px-3" onClick={() => setEditandoLibro(true)}>Cambiar</Boton>}
           </div>
           <p className="t-nota txt-2 mt-1">
+            {l.tipo === 'ahorro' && <>{l.deLibroId ? `Ahorro de ${libro(l.deLibroId)?.nombre ?? 'un negocio'}` : 'Ahorro de nosotros'} · </>}
             {l.diezmoBase === null ? 'Sin diezmo al cerrar el mes' : `Diezmo ${l.diezmoBp / 100} % ${l.diezmoBase === 'capital' ? 'del saldo del banco' : 'de lo que entra'}`}
             {l.generosidadBp > 0 && ` · generosidad ${l.generosidadBp / 100} %`}
           </p>
@@ -243,6 +244,7 @@ function EditorLibro({ libro, alCerrar }: { libro: Libro; alCerrar: () => void }
   const [base, setBase] = useState<string>(libro.diezmoBase ?? '');
   const [diezmo, setDiezmo] = useState(String(libro.diezmoBp / 100));
   const [generosidad, setGenerosidad] = useState(String(libro.generosidadBp / 100));
+  const [deLibroId, setDeLibroId] = useState<string | null>(libro.deLibroId ?? null);
 
   async function guardar() {
     try {
@@ -252,6 +254,7 @@ function EditorLibro({ libro, alCerrar }: { libro: Libro; alCerrar: () => void }
         diezmoBp: Math.round(Number(diezmo.replace(',', '.')) * 100) || 0,
         generosidadBp: Math.round(Number(generosidad.replace(',', '.')) * 100) || 0,
         archivado: libro.archivado,
+        deLibroId: libro.tipo === 'ahorro' ? deLibroId : null,
       });
       await recargarBase();
       avisar('Cuenta guardada');
@@ -265,6 +268,7 @@ function EditorLibro({ libro, alCerrar }: { libro: Libro; alCerrar: () => void }
     <Hoja abierta alCerrar={alCerrar} titulo={libro.nombre} pie={<Boton className="w-full min-h-12" disabled={!nombre.trim()} onClick={() => void guardar()}>Guardar</Boton>}>
       <div className="space-y-4">
         <Campo etiqueta="Nombre" value={nombre} onChange={(e) => setNombre(e.target.value)} maxLength={40} />
+        {libro.tipo === 'ahorro' && <DeQuienEs valor={deLibroId} alCambiar={setDeLibroId} excluir={libro.id} />}
         <Selector etiqueta="Diezmo al cerrar el mes" value={base} onChange={(e) => setBase(e.target.value)}>
           <option value="">Sin diezmo</option>
           <option value="ingresos">Sobre lo que entra</option>

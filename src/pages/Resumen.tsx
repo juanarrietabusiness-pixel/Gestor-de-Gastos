@@ -12,10 +12,12 @@ import { useMemo, useState } from 'react';
 import { hoyPanama, nombreMes, periodoDe, porcentaje } from '@shared/quincena';
 import { montoPlano, parseMonto } from '@shared/money';
 import type { Cierre, FilaResumen, Libro } from '@shared/tipos';
+import { CASA, duenoDe } from '@shared/cuentas';
 import { post } from '../api/client.ts';
 import { useApp, useDatos } from '../store/app.tsx';
 import {
   Cargando, ChipsLibro, Dinero, Encabezado, ErrorCarga, PuntoLibro, Seccion, Segmentado, SelectorMes, Variacion, dinero,
+  soloMovido,
 } from '../components/comunes.tsx';
 import { Barra, Boton, Campo, Hoja, Icono, Tarjeta } from '../components/ui/base.tsx';
 import { useConfirmar } from '../components/ui/confirmar.tsx';
@@ -29,6 +31,8 @@ interface DatosMes {
   cerrado: boolean;
   cierres: Cierre[];
   categorias: { libroId: string; categoriaId: string | null; total: number }[];
+  /** Lo que salió de cada cuenta para los dueños desde enero hasta este mes. */
+  retirosAnio?: { libroId: string; total: number }[];
   suscripciones: { tipo: 'crear' | 'cambiar' | 'cancelar'; detalle: string; libroId: string | null; creadoEn: number }[];
 }
 
@@ -136,6 +140,8 @@ function VistaMes({ alIr, cierreAbierto, alCerrarCierre }: {
         </div>
       </Tarjeta>
 
+      <RetirosDelMes d={d} />
+
       {/* Por libro */}
       {!libroActivo && d.filas.length > 1 && (
         <Seccion titulo="Por cuenta">
@@ -153,8 +159,14 @@ function VistaMes({ alIr, cierreAbierto, alCerrarCierre }: {
                   <div className="flex flex-wrap gap-x-4 gap-y-1 t-nota txt-2">
                     <span>Entró <Dinero c={f.ingresos} className="txt font-medium" /></span>
                     <span>Salió <Dinero c={f.gastos} className="txt font-medium" /></span>
-                    {(f.traspasos ?? 0) !== 0 && (
-                      <span>Movido <Dinero c={f.traspasos} signo className="txt font-medium" /></span>
+                    {soloMovido(f) !== 0 && (
+                      <span>Movido <Dinero c={soloMovido(f)} signo className="txt font-medium" /></span>
+                    )}
+                    {(f.retiros ?? 0) > 0 && (
+                      <span className="text-amber-700 dark:text-amber-400">Retiros <Dinero c={-f.retiros} signo className="font-medium" /></span>
+                    )}
+                    {(f.aportes ?? 0) > 0 && (
+                      <span>Aportes <Dinero c={f.aportes} signo className="txt font-medium" /></span>
                     )}
                     {f.capital !== null && (
                       <span>Banco <Dinero c={f.capital} className="txt font-medium" />{f.capitalEstimado ? ' (est.)' : ''}</span>
@@ -367,6 +379,7 @@ function HojaCierre({ abierta, d, alCerrar }: { abierta: boolean; d: DatosMes; a
               <p className="t-nota txt-3 mb-2">
                 Entró {dinero(f?.ingresos ?? 0)} · salió {dinero(f?.gastos ?? 0)}
                 {(f?.traspasos ?? 0) !== 0 && <> · movido {dinero(f!.traspasos, true)}</>}
+                {(f?.retiros ?? 0) > 0 && <> (retiros −{dinero(f!.retiros)})</>}
               </p>
               <Campo
                 etiqueta="Saldo en el banco hoy"
@@ -401,6 +414,67 @@ function HojaCierre({ abierta, d, alCerrar }: { abierta: boolean; d: DatosMes; a
         })}
       </div>
     </Hoja>
+  );
+}
+
+// --- Retiros de los dueños ---------------------------------------------------------
+
+/**
+ * Cuánto sacaron los dueños de cada negocio en el mes y en lo que va del año.
+ * Sale de lo movido de un negocio (o de un ahorro suyo) a una cuenta de la
+ * casa. No es gasto: no baja la ganancia, pero sí la caja del negocio.
+ */
+function RetirosDelMes({ d }: { d: DatosMes }) {
+  const { libro, libroActivo } = useApp();
+  // De cada cuenta a su negocio dueño: lo de "Ahorro Baby Caleb" es de Baby Caleb.
+  const negocioDe = (id: string) => {
+    const l = libro(id);
+    const dueno = l ? duenoDe(l) : id;
+    return dueno === CASA ? id : dueno;
+  };
+  const porNegocio = new Map<string, { mes: number; anio: number }>();
+  const sumar = (id: string, k: 'mes' | 'anio', v: number) => {
+    if (v <= 0) return;
+    const n = negocioDe(id);
+    if (libroActivo && n !== libroActivo && id !== libroActivo) return;
+    const t = porNegocio.get(n) ?? { mes: 0, anio: 0 };
+    t[k] += v;
+    porNegocio.set(n, t);
+  };
+  for (const f of d.filas) sumar(f.libroId, 'mes', f.retiros ?? 0);
+  for (const r of d.retirosAnio ?? []) sumar(r.libroId, 'anio', r.total);
+  const filas = [...porNegocio.entries()]
+    .sort((a, b) => (libro(a[0])?.orden ?? 0) - (libro(b[0])?.orden ?? 0));
+  if (filas.length === 0) return null;
+  const anio = d.periodo.slice(0, 4);
+
+  return (
+    <Seccion titulo="Retiros de los dueños">
+      <Tarjeta className="py-1.5 px-4">
+        <div className="divide-y divide-[var(--borde)]">
+          {filas.map(([id, t]) => {
+            const l = libro(id);
+            return (
+              <div key={id} className="flex items-center gap-3 py-2.5">
+                <PuntoLibro libro={l} size={10} />
+                <div className="flex-1 min-w-0">
+                  <p className="t-fila font-medium txt truncate">{l?.nombre ?? 'Otro negocio'}</p>
+                  <p className="t-nota txt-3">En {anio}: <Dinero c={t.anio} className="txt-2 font-medium" /></p>
+                </div>
+                <div className="text-right">
+                  <Dinero c={t.mes} className="t-fila font-semibold txt" />
+                  <p className="t-nota txt-3">este mes</p>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        <p className="t-nota txt-3 pt-1 pb-2 flex gap-1.5">
+          <Icono nombre="hand-coins" size={14} className="shrink-0 mt-0.5" />
+          Plata que salió de un negocio para ustedes. No es gasto ni baja la ganancia, pero sí la caja del negocio.
+        </p>
+      </Tarjeta>
+    </Seccion>
   );
 }
 
@@ -443,6 +517,9 @@ function VistaAnio() {
 
   const ingresos = meses.reduce((s, m) => s + m.ingresos, 0);
   const gastos = meses.reduce((s, m) => s + m.gastos, 0);
+  const retiros = d.filas
+    .filter((f) => !libroActivo || f.libroId === libroActivo)
+    .reduce((s, f) => s + (f.retiros ?? 0), 0);
   const tope = Math.max(1, ...meses.map((m) => Math.max(m.ingresos, m.gastos)));
   const conDatos = meses.filter((m) => m.ingresos > 0 || m.gastos > 0);
 
@@ -457,6 +534,11 @@ function VistaAnio() {
         </p>
         {conDatos.length > 0 && (
           <p className="t-nota txt-3 mt-1">Promedio por mes con datos: ganancia {dinero(Math.round((ingresos - gastos) / conDatos.length))}</p>
+        )}
+        {retiros > 0 && (
+          <p className="t-nota mt-1 flex items-center gap-1 text-amber-700 dark:text-amber-400">
+            <Icono nombre="hand-coins" size={13} /> Retiros de los dueños en el año: <strong className="font-semibold">{dinero(retiros)}</strong>
+          </p>
         )}
       </Tarjeta>
 

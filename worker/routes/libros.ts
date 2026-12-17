@@ -13,7 +13,7 @@ import { GRUPO_INGRESO, GRUPOS_GASTO, TIPOS_LIBRO } from '../../shared/tipos.ts'
 import { anotar, avisar, contexto, enLibros, exigirDueno, exigirLibro, type Contexto } from '../acceso.ts';
 import { aCategoria, aFuente, aLibro, type Fila } from '../filas.ts';
 import {
-  ErrorHttp, booleano, color, cuerpo, entero, json, nuevoId, ref, texto, unoDe,
+  ErrorHttp, booleano, color, cuerpo, entero, json, nuevoId, ref, refOpcional, texto, unoDe,
 } from '../http.ts';
 import { asegurarPlantilla } from '../plantilla.ts';
 
@@ -93,8 +93,29 @@ function datosLibro(body: Record<string, unknown>) {
       ? null : unoDe(body.diezmoBase, ['ingresos', 'capital'] as const, 'diezmoBase'),
     diezmoBp: entero(body.diezmoBp ?? 1200, 'diezmoBp', { min: 0, max: 10_000 }),
     generosidadBp: entero(body.generosidadBp ?? 0, 'generosidadBp', { min: 0, max: 10_000 }),
+    deLibroId: refOpcional(body.deLibroId, 'deLibroId'),
   };
 }
+
+/**
+ * Un ahorro puede ser de un negocio (su reserva) o de los dueños (null). Solo
+ * un ahorro, y solo de un negocio de la misma casa. Devuelve el nombre del
+ * negocio para la bitácora.
+ */
+async function duenoDelAhorro(
+  env: Env, ctx: Contexto, d: ReturnType<typeof datosLibro>, propioId?: string,
+): Promise<string | null> {
+  if (d.tipo !== 'ahorro') { d.deLibroId = null; return null; }
+  if (!d.deLibroId) return null;
+  if (d.deLibroId === propioId) throw new ErrorHttp(400, 'Un ahorro no puede ser de sí mismo');
+  const negocio = await env.DB.prepare('SELECT nombre, tipo FROM libro WHERE id = ?1 AND household_id = ?2')
+    .bind(d.deLibroId, ctx.householdId).first<{ nombre: string; tipo: string }>();
+  if (!negocio || negocio.tipo !== 'negocio') throw new ErrorHttp(400, 'Un ahorro solo puede ser de un negocio');
+  return negocio.nombre;
+}
+
+const queAhorro = (negocio: string | null) => (negocio ? `ahorro de ${negocio}` : 'ahorro de los dueños');
+const deQuien = (negocio: string | null, tipo: string) => (tipo === 'ahorro' ? ` (${queAhorro(negocio)})` : '');
 
 export async function crearLibro(req: Request, env: Env, sesion: Sesion): Promise<Response> {
   const ctx = await contexto(env, sesion);
@@ -106,14 +127,16 @@ export async function crearLibro(req: Request, env: Env, sesion: Sesion): Promis
   if (otros.some((l) => comparable(l.nombre) === comparable(d.nombre))) {
     throw new ErrorHttp(409, `Ya hay una cuenta que se llama ${d.nombre}`);
   }
+  const negocio = await duenoDelAhorro(env, ctx, d);
   const id = nuevoId();
   await env.DB.batch([
     env.DB.prepare(
       `INSERT INTO libro (id, household_id, nombre, tipo, color, icono, diezmo_base, diezmo_bp, generosidad_bp,
-                          orden, archivado, creado_en)
+                          orden, archivado, creado_en, de_libro_id)
        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
-               (SELECT COALESCE(MAX(orden), -1) + 1 FROM libro WHERE household_id = ?2), 0, ?10)`,
-    ).bind(id, ctx.householdId, d.nombre, d.tipo, d.color, d.icono, d.diezmoBase, d.diezmoBp, d.generosidadBp, Date.now()),
+               (SELECT COALESCE(MAX(orden), -1) + 1 FROM libro WHERE household_id = ?2), 0, ?10, ?11)`,
+    ).bind(id, ctx.householdId, d.nombre, d.tipo, d.color, d.icono, d.diezmoBase, d.diezmoBp, d.generosidadBp, Date.now(),
+      d.deLibroId),
     // Cada libro nace con categorías para poder registrar ya.
     ...CATEGORIAS_INICIALES[d.tipo].map(([nombre, tipo, grupo, icono], orden) => env.DB.prepare(
       `INSERT INTO categoria (id, libro_id, nombre, tipo, grupo, deducible, icono, orden, archivado, creado_en)
@@ -124,7 +147,7 @@ export async function crearLibro(req: Request, env: Env, sesion: Sesion): Promis
       `INSERT OR IGNORE INTO permiso (member_id, libro_id)
        SELECT id, ?2 FROM member WHERE household_id = ?1 AND rol = 'miembro'`,
     ).bind(ctx.householdId, id),
-    anotar(env, ctx, 'libro.crear', `Creó la cuenta ${d.nombre}`, id),
+    anotar(env, ctx, 'libro.crear', `Creó la cuenta ${d.nombre}${deQuien(negocio, d.tipo)}`, id),
   ]);
   await avisar(env, ctx, 'base');
   return json({ id });
@@ -137,13 +160,27 @@ export async function editarLibro(req: Request, env: Env, sesion: Sesion, id: st
   const body = await cuerpo(req);
   const d = datosLibro(body);
   const archivado = booleano(body.archivado) ? 1 : 0;
+  // Un negocio con ahorros suyos no puede dejar de ser negocio: esos ahorros
+  // quedarían sin dueño.
+  if (d.tipo !== 'negocio') {
+    const hijo = await env.DB.prepare(
+      "SELECT nombre FROM libro WHERE de_libro_id = ?1 AND household_id = ?2 AND tipo = 'ahorro' LIMIT 1",
+    ).bind(id, ctx.householdId).first<{ nombre: string }>();
+    if (hijo) throw new ErrorHttp(409, `${hijo.nombre} es un ahorro de esta cuenta. Primero cambia de quién es.`);
+  }
+  const negocio = await duenoDelAhorro(env, ctx, d, id);
+  const antes = await env.DB.prepare('SELECT de_libro_id FROM libro WHERE id = ?1').bind(id).first<{ de_libro_id: string | null }>();
+  const cambioDueno = d.tipo === 'ahorro' && (antes?.de_libro_id ?? null) !== d.deLibroId;
   await env.DB.batch([
     env.DB.prepare(
       `UPDATE libro SET nombre = ?1, tipo = ?2, color = ?3, icono = ?4, diezmo_base = ?5, diezmo_bp = ?6,
-                        generosidad_bp = ?7, archivado = ?8
+                        generosidad_bp = ?7, archivado = ?8, de_libro_id = ?11
         WHERE id = ?9 AND household_id = ?10`,
-    ).bind(d.nombre, d.tipo, d.color, d.icono, d.diezmoBase, d.diezmoBp, d.generosidadBp, archivado, id, ctx.householdId),
-    anotar(env, ctx, 'libro.cambiar', `Cambió la cuenta ${d.nombre}${archivado ? ' (archivada)' : ''}`, id),
+    ).bind(d.nombre, d.tipo, d.color, d.icono, d.diezmoBase, d.diezmoBp, d.generosidadBp, archivado, id, ctx.householdId,
+      d.deLibroId),
+    anotar(env, ctx, 'libro.cambiar',
+      `Cambió la cuenta ${d.nombre}${cambioDueno ? `: ahora es ${queAhorro(negocio)}` : ''}${archivado ? ' (archivada)' : ''}`,
+      id),
   ]);
   await avisar(env, ctx, 'base');
   return json({ ok: true });

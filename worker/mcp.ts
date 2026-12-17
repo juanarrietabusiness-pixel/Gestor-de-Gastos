@@ -100,7 +100,7 @@ const HERRAMIENTAS: Herramienta[] = [
   {
     name: 'mover_plata',
     title: 'Mover plata entre cuentas',
-    description: 'Pasa plata de una cuenta a otra (por ejemplo, de Baby Caleb a Ahorro). Baja el saldo de una y sube el de la otra. No cuenta como gasto ni como ingreso, así que no cambia la ganancia de ninguna. El monto va en dólares.',
+    description: 'Pasa plata de una cuenta a otra (por ejemplo, de Baby Caleb a Ahorro). Baja el saldo de una y sube el de la otra. No cuenta como gasto ni como ingreso, así que no cambia la ganancia de ninguna. Se etiqueta solo: de un negocio a una cuenta de los dueños (la casa o un ahorro de ellos) es un retiro de los dueños; dentro del mismo negocio o entre cuentas de los dueños, una transferencia; de los dueños a un negocio, un aporte. El monto va en dólares.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -396,8 +396,12 @@ async function ejecutar(env: Env, ctx: Contexto, nombre: string, a: Record<strin
       return cat.libros.map((l) => {
         const cats = cat.categorias.filter((c) => c.libroId === l.id);
         const fu = cat.fuentes.filter((f) => f.libroId === l.id);
+        const negocio = l.deLibroId ? nombreLibro(l.deLibroId) : '';
+        const que = l.tipo === 'negocio' ? 'Negocio' : l.tipo === 'hogar' ? 'Casa'
+          : negocio ? `Ahorro de ${negocio} (reserva del negocio)` : 'Ahorro de los dueños';
         return [
           `## ${l.nombre}`,
+          que,
           `Gastos: ${cats.filter((c) => c.tipo === 'gasto').map((c) => c.nombre).join(', ')}`,
           `Ingresos: ${cats.filter((c) => c.tipo === 'ingreso').map((c) => c.nombre).join(', ')}`,
           fu.length ? `Clientes / productos: ${fu.map((f) => f.nombre).join(', ')}` : '',
@@ -440,7 +444,7 @@ async function ejecutar(env: Env, ctx: Contexto, nombre: string, a: Record<strin
       const fecha = typeof a.fecha === 'string' && a.fecha.trim() ? a.fecha.trim() : hoy;
       if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) throw new ErrorValidacion('La fecha va como YYYY-MM-DD');
       const nota = typeof a.nota === 'string' && a.nota.trim() ? a.nota.trim().slice(0, 300) : null;
-      await crearTraspaso(env, ctx, { desdeLibroId: desde.id, haciaLibroId: hacia.id, monto, fecha, nota });
+      const tr = await crearTraspaso(env, ctx, { desdeLibroId: desde.id, haciaLibroId: hacia.id, monto, fecha, nota });
       await avisar(env, ctx, 'movimientos');
       const r = await resumenMes(env, ctx, periodoDe(fecha));
       const saldo = (id: string) => {
@@ -450,6 +454,9 @@ async function ejecutar(env: Env, ctx: Contexto, nombre: string, a: Record<strin
       const saldos = [desde, hacia].map((l) => saldo(l.id) ? `${l.nombre} ${saldo(l.id)}` : '').filter(Boolean);
       return [
         `Listo: moví ${usd(monto)} de ${desde.nombre} a ${hacia.nombre}${fecha !== hoy ? ` el ${fechaCorta(fecha)}` : ''}. No cuenta como gasto ni como ingreso.`,
+        tr.clase === 'retiro' ? `Queda como retiro de los dueños: sacaron esa plata de ${desde.nombre}. No baja su ganancia.` : '',
+        tr.clase === 'aporte' ? `Queda como aporte de los dueños a ${hacia.nombre}. No sube su ganancia.` : '',
+        tr.clase === 'entre_negocios' ? 'Va de un negocio a otro.' : '',
         saldos.length ? `Saldo ahora: ${saldos.join(' · ')}` : '',
       ].filter(Boolean).join('\n');
     }
@@ -468,6 +475,8 @@ async function ejecutar(env: Env, ctx: Contexto, nombre: string, a: Record<strin
           `Ingresos ${usd(f.ingresos)} · Gastos ${usd(f.gastos)} · Ganancia ${usd(f.ganancia)}`,
           f.capital !== null ? `Capital en banco ${usd(f.capital)}${f.capitalEstimado ? ' (estimado)' : ''}` : '',
           f.traspasos ? `Movido entre cuentas: ${f.traspasos > 0 ? '+' : '−'}${usd(Math.abs(f.traspasos))} (no es ingreso ni gasto)` : '',
+          f.retiros ? `De eso, retiros de los dueños: ${usd(f.retiros)} (salió de la caja; no es gasto ni baja la ganancia)` : '',
+          f.aportes ? `De eso, aportes de los dueños: ${usd(f.aportes)} (no es ingreso ni sube la ganancia)` : '',
           f.plan.ingresos || f.plan.gastos ? `Planeado: ingresos ${usd(f.plan.ingresos)}, gastos ${usd(f.plan.gastos)}` : '',
           p ? `Frente a ${nombreMes(moverMes(per, -1), false)}: ganancia ${dif >= 0 ? '+' : ''}${usd(dif)}` : '',
         ].filter(Boolean).join('\n');
@@ -787,7 +796,7 @@ async function atender(env: Env, ctx: Contexto, p: Pedido): Promise<unknown | nu
         protocolVersion: VERSIONES.includes(pedida) ? pedida : VERSIONES[1],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'gestor-de-gastos', title: 'Gestor de gastos', version: '2.0.0' },
-        instructions: `Gestor de gastos de ${ctx.displayName}. Cuentas: Juancito Ads (agencia), Baby Caleb (tienda de pañales), Hogar y las que hayan creado (ver_libros las lista). Pasar plata de una cuenta a otra se hace con mover_plata, no como gasto. Montos en dólares. Fechas en hora de Panamá; hoy es ${hoyPanama()}. Antes de cerrar un mes, confirma los saldos con la persona.`,
+        instructions: `Gestor de gastos de ${ctx.displayName}. Cuentas: Juancito Ads (agencia), Baby Caleb (tienda de pañales), Hogar y las que hayan creado (ver_libros las lista). Pasar plata de una cuenta a otra se hace con mover_plata, no como gasto; si sale de un negocio para los dueños queda como retiro de los dueños. Montos en dólares. Fechas en hora de Panamá; hoy es ${hoyPanama()}. Antes de cerrar un mes, confirma los saldos con la persona.`,
       });
     }
     case 'ping':

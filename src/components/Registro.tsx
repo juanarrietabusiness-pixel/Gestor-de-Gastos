@@ -12,12 +12,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { parseMonto, montoPlano } from '@shared/money';
 import { hoyPanama } from '@shared/quincena';
+import { FRASE_CLASE, claseTraspaso } from '@shared/cuentas';
 import { GRUPOS_GASTO, METODOS, type Metodo, type Movimiento, type Tipo, type Traspaso } from '@shared/tipos';
 import { api, del, post, put } from '../api/client.ts';
 import { useApp } from '../store/app.tsx';
 import { useConfirmar } from './ui/confirmar.tsx';
 import { Boton, Campo, Hoja, Icono, Selector } from './ui/base.tsx';
-import { Chip, ChipsLibro, Segmentado, dinero } from './comunes.tsx';
+import { Chip, ChipsLibro, Segmentado, dinero, explicarMover } from './comunes.tsx';
 import { comprimirFoto } from '../lib/foto.ts';
 import { cn, vibrar } from '../lib/utils.ts';
 
@@ -55,6 +56,11 @@ export function Registro({ abierto, alCerrar, editando, editandoTraspaso, prelle
   const [haciaId, setHaciaId] = useState('');
   const [texto, setTexto] = useState('');
   const [libroId, setLibroId] = useState<string>('');
+  // Lo que va a ser lo movido (transferencia, retiro…): sale solo de las dos cuentas.
+  const desdeL = libro(libroId);
+  const haciaL = libro(haciaId);
+  const claseMover = desdeL && haciaL ? claseTraspaso(desdeL, haciaL) : null;
+  const explicacion = claseMover ? explicarMover(claseMover, desdeL, haciaL, (id) => libro(id)?.nombre) : null;
   const [categoriaId, setCategoriaId] = useState<string | null>(null);
   const [detalles, setDetalles] = useState(false);
   const [fecha, setFecha] = useState(hoyPanama());
@@ -135,7 +141,8 @@ export function Registro({ abierto, alCerrar, editando, editandoTraspaso, prelle
       } else {
         const { traspaso } = await post<{ traspaso: Traspaso }>('/api/traspasos', datos);
         avisar(
-          `Moviste ${dinero(monto)} de ${libro(libroId)?.nombre ?? ''} a ${libro(haciaId)?.nombre ?? ''}`,
+          `Moviste ${dinero(monto)} de ${libro(libroId)?.nombre ?? ''} a ${libro(haciaId)?.nombre ?? ''}`
+            + (traspaso.clase && traspaso.clase !== 'transferencia' ? ` (${FRASE_CLASE[traspaso.clase]})` : ''),
           'ok',
           async () => {
             await del(`/api/traspasos/${traspaso.id}`).catch(() => {});
@@ -329,10 +336,25 @@ export function Registro({ abierto, alCerrar, editando, editandoTraspaso, prelle
               <p className="t-nota font-medium txt-2 mb-1.5 px-1">Va a</p>
               <ChipsLibro valor={haciaId || null} alCambiar={(id) => id && setHaciaId(id)} conTodos={false} excluir={libroId} />
             </div>
-            <p className="t-nota txt-3 superficie-2 rounded-2xl px-3 py-2 flex gap-2">
-              <Icono nombre="info" size={15} className="shrink-0 mt-0.5" />
-              No cuenta como gasto ni como ganancia: solo baja en una cuenta y sube en la otra.
-            </p>
+            {claseMover ? (
+              <div
+                className={cn(
+                  't-nota rounded-2xl px-3 py-2 flex gap-2',
+                  claseMover === 'retiro' ? 'bg-amber-500/12 text-amber-900 dark:text-amber-200' : 'superficie-2 txt-2',
+                )}
+                aria-live="polite"
+              >
+                <Icono nombre={claseMover === 'retiro' || claseMover === 'aporte' ? 'hand-coins' : 'info'} size={15} className="shrink-0 mt-0.5" />
+                <p>
+                  <strong className="font-semibold">{explicacion!.titulo}.</strong> {explicacion!.texto}
+                </p>
+              </div>
+            ) : (
+              <p className="t-nota txt-3 superficie-2 rounded-2xl px-3 py-2 flex gap-2">
+                <Icono nombre="info" size={15} className="shrink-0 mt-0.5" />
+                No cuenta como gasto ni como ganancia: solo baja en una cuenta y sube en la otra.
+              </p>
+            )}
             <Campo etiqueta="Fecha" type="date" value={fecha} onChange={(e) => setFecha(e.target.value || hoyPanama())} />
             <Campo etiqueta="Nota" value={nota} onChange={(e) => setNota(e.target.value)} placeholder="Ej.: ahorro de la quincena" maxLength={300} />
           </div>

@@ -5,6 +5,8 @@
  * 'YYYY-MM-DD' en hora de Panamá; periodos como 'YYYY-MM'.
  */
 
+import type { ClaseTraspaso } from './cuentas.ts';
+
 export type Rol = 'dueno' | 'miembro';
 export type Tipo = 'gasto' | 'ingreso';
 export type Frecuencia = 'mensual' | 'quincenal' | 'anual';
@@ -46,6 +48,8 @@ export interface Libro {
   generosidadBp: number;
   orden: number;
   archivado: boolean;
+  /** Solo en un ahorro: el negocio al que pertenece. null = es de los dueños. */
+  deLibroId: string | null;
 }
 
 export interface Categoria {
@@ -96,6 +100,8 @@ export interface Traspaso {
   pagoId: string | null;
   creadoPor: string | null;
   creadoEn: number;
+  /** Sale sola de las dos cuentas: transferencia, retiro de los dueños, aporte… */
+  clase: ClaseTraspaso;
 }
 
 export interface Recurrente {
@@ -218,6 +224,10 @@ export interface FilaResumen {
   plan: Totales;
   /** Lo que entró (+) o salió (−) de esta cuenta movido desde o hacia otra. */
   traspasos: number;
+  /** De lo movido, lo que salió de esta cuenta para los dueños (positivo). */
+  retiros: number;
+  /** De lo movido, lo que los dueños le metieron a esta cuenta (positivo). */
+  aportes: number;
 }
 
 export type LiveEvent =

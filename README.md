@@ -11,6 +11,11 @@ Google ni servicios de terceros.
   en la otra (al ahorro, por ejemplo). No es gasto ni ingreso, así que no toca
   la ganancia. Un pago fijo como *Ahorro empresa* puede marcarse para ir a otra
   cuenta: al tocar *Listo* la plata se mueve en vez de gastarse.
+- **Ahorro del negocio o de ustedes.** Al crear una cuenta de ahorro se elige de
+  quién es: de un negocio (su reserva) o de nosotros. La app etiqueta sola cada
+  movimiento: dentro del mismo negocio es *transferencia*; de un negocio a lo de
+  ustedes es *retiro de los dueños* (no es gasto ni baja la ganancia, pero queda
+  contado: el Resumen dice cuánto sacaron de cada negocio en el mes y en el año).
 - **Pagos fijos.** Mensuales, por quincena (el 15 y el 30) o anuales. Cada mes
   aparecen como pendientes; al tocar *Listo* se vuelven movimiento.
   *Esta quincena* muestra lo que falta pagar y cobrar.
@@ -58,7 +63,7 @@ worker/      API, acceso por rol, plantilla de las cuentas, MCP, cron
   routes/      Una ruta por módulo: movimientos, recurrentes, deudas,
                resumen y cierre, renta, consejero
 src/         Interfaz: Inicio, Movimientos, Resumen, Más (y sus secciones)
-migrations/  Esquema de D1 (0014 agrega las cuentas sin borrar nada viejo; 0016, mover plata)
+migrations/  Esquema de D1 (0014 agrega las cuentas sin borrar nada viejo; 0016, mover plata; 0017, de quién es un ahorro)
 scripts/     Pruebas de punta a punta de cada fase
 ```
 
@@ -214,6 +219,7 @@ limpia (borrar `.wrangler/state` antes de cada una):
 | `prueba-pagos-fijos.mjs` | Cambiar, cancelar y renombrar desde Claude, con el caso real de Juancito: sin duplicar lo ya cobrado |
 | `prueba-cuentas.mjs` | Crear cuentas (como la de ahorro): sus categorías, el saldo de hoy, el patrimonio, que la vean los dos y los nombres repetidos |
 | `prueba-traspasos.mjs` | Mover plata: los saldos de las dos cuentas, que no sea gasto ni toque la ganancia, permisos, cambiar y borrar, el pago fijo que va al ahorro (listo y deshacer), mes cerrado y `mover_plata` desde Claude |
+| `prueba-retiros.mjs` | Ahorro del negocio o de ustedes: las etiquetas solas (transferencia, retiro, aporte), los retiros del mes y del año en el Resumen, que cambie la etiqueta al cambiar de quién es, el pago fijo que es retiro y Claude |
 | `prueba-consejero.mjs` | El consejero contra un Claude de mentira, sin gastar |
 
 ```bash

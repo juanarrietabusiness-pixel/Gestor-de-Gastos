@@ -11,7 +11,9 @@ import { montoPlano, parseMonto } from '@shared/money';
 import type { Frecuencia, Recurrente, Tipo } from '@shared/tipos';
 import { post, put } from '../../api/client.ts';
 import { useApp, useDatos } from '../../store/app.tsx';
-import { Cargando, ChipsLibro, Dinero, ErrorCarga, PuntoLibro, Segmentado, dinero } from '../../components/comunes.tsx';
+import {
+  Cargando, ChipsLibro, Dinero, ErrorCarga, EtiquetaClase, PuntoLibro, Segmentado, claseEntre, dinero, explicarMover,
+} from '../../components/comunes.tsx';
 import { Boton, Campo, Hoja, Icono, Selector, Tarjeta, Vacio } from '../../components/ui/base.tsx';
 import { cn } from '../../lib/utils.ts';
 import { Subencabezado } from '../Mas.tsx';
@@ -39,6 +41,7 @@ export function PagosFijos({ alVolver }: { alVolver: () => void }) {
   const movidos = activos.filter((r) => r.tipo === 'gasto' && r.haciaLibroId);
   const ingresos = activos.filter((r) => r.tipo === 'ingreso');
   const suma = (xs: Recurrente[]) => xs.reduce((s, r) => s + alMes(r), 0);
+  const retirosAlMes = suma(movidos.filter((r) => claseEntre(libro, r.libroId, r.haciaLibroId) === 'retiro'));
 
   return (
     <div>
@@ -66,7 +69,11 @@ export function PagosFijos({ alVolver }: { alVolver: () => void }) {
           </div>
           {movidos.length > 0 && (
             <p className="t-nota txt-3 px-1 mb-4 flex items-center gap-1.5">
-              <Icono nombre="arrow-left-right" size={13} /> Además se mueven {dinero(suma(movidos))} al mes a otras cuentas (no es gasto).
+              <Icono nombre="arrow-left-right" size={13} className="shrink-0" />
+              <span>
+                Además se mueven {dinero(suma(movidos))} al mes a otras cuentas (no es gasto)
+                {retirosAlMes > 0 && <>; {retirosAlMes === suma(movidos) ? 'todo eso es' : <>{dinero(retirosAlMes)} son</>} retiro de los dueños</>}.
+              </span>
             </p>
           )}
 
@@ -107,6 +114,10 @@ function Lista({ titulo, lista, alTocar, mostrarLibro, libroDe, apagado }: {
                 <p className="t-fila font-medium txt truncate">
                   {r.nombre}
                   {r.formula && <span className="t-nota txt-3"> · se calcula solo</span>}
+                  {(() => {
+                    const c = r.haciaLibroId ? claseEntre(libroDe, r.libroId, r.haciaLibroId) : null;
+                    return c && c !== 'transferencia' ? <span className="t-nota"> · <EtiquetaClase clase={c} /></span> : null;
+                  })()}
                 </p>
                 <p className="t-nota txt-3 truncate">
                   {cuandoSePaga(r)}
@@ -240,11 +251,18 @@ function Editor({ abierto, recurrente, alCerrar }: { abierto: boolean; recurrent
               <option value="">Es un gasto</option>
               {libros.filter((l) => l.id !== libroId).map((l) => <option key={l.id} value={l.id}>Se mueve a {l.nombre}</option>)}
             </Selector>
-            {hacia && (
-              <p className="t-nota txt-3 px-1 mt-1.5">
-                Al marcarlo, la plata pasa a esa cuenta. No cuenta como gasto ni baja la ganancia.
-              </p>
-            )}
+            {hacia && (() => {
+              const buscar = (id: string | null | undefined) => libros.find((l) => l.id === id);
+              const c = claseEntre(buscar, libroId, hacia);
+              const e = c ? explicarMover(c, buscar(libroId), buscar(hacia), (id) => buscar(id)?.nombre) : null;
+              return (
+                <p className={cn('t-nota px-1 mt-1.5', c === 'retiro' ? 'text-amber-800 dark:text-amber-300' : 'txt-3')}>
+                  {e && c !== 'transferencia'
+                    ? <><strong className="font-semibold">{e.titulo}.</strong> {e.texto}</>
+                    : 'Al marcarlo, la plata pasa a esa cuenta. No cuenta como gasto ni baja la ganancia.'}
+                </p>
+              );
+            })()}
           </div>
         )}
         {!hacia && (

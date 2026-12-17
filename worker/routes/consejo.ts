@@ -69,6 +69,10 @@ QUE HAY EN LA APP
   el botón + → Mover. No es gasto ni ingreso: no cambia la ganancia, solo baja
   el saldo de una cuenta y sube el de otra. Un pago fijo también puede ir a
   otra cuenta: al tocar "Listo" la plata se mueve en vez de gastarse.
+  Un ahorro puede ser de un negocio (su reserva) o de los dueños. Lo movido se
+  etiqueta solo: de un negocio a una cuenta de los dueños es un RETIRO de los
+  dueños (sacan ganancia del negocio); dentro del mismo negocio o entre cuentas
+  de los dueños, una transferencia; de los dueños a un negocio, un aporte.
 - CATEGORIAS por grupo: Gastos fijos, Membresías, Gastos variables, Otros
   gastos y El Señor (diezmo 12 %, Metanoia, generosidad 1 %). Cada una puede
   ser deducible para la renta.
@@ -97,7 +101,10 @@ COMO LEER LOS NUMEROS
   mes cerrado es el saldo real del banco.
 - Las cuentas no se tapan entre sí: si una pierde, dilo por su nombre.
 - "traspasos" es lo que se movió entre cuentas en el mes (+ entró, − salió):
-  ya está en el capital, pero no es ingreso ni gasto.
+  ya está en el capital, pero no es ingreso ni gasto. "retiros" es la parte que
+  salió de esa cuenta para los dueños y "aportes" lo que ellos le metieron.
+  Un retiro no baja la ganancia, pero sí la caja del negocio: si un negocio
+  saca más de lo que gana, dilo.
 
 CRITERIO
 

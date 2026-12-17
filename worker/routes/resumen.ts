@@ -18,7 +18,7 @@ import { hoyPanama, moverMes, periodoDe, porcentaje, rangoMes } from '../../shar
 import {
   anotar, avisar, contexto, dolares, enLibros, exigirDueno, mesCerrado, type Contexto,
 } from '../acceso.ts';
-import { aAjuste, aCierre, aLibro, aMovimiento, type Fila } from '../filas.ts';
+import { SELECT_TRASPASO, aAjuste, aCierre, aLibro, aMovimiento, aTraspaso, type Fila } from '../filas.ts';
 import { ErrorHttp, cuerpo, entero, json, periodo } from '../http.ts';
 import { asegurarPagos } from '../pagos.ts';
 import { pagosDe } from './recurrentes.ts';
@@ -40,6 +40,10 @@ interface Datos {
   ajustes: (AjusteSaldo & { resto: number })[];
   /** Lo movido entre cuentas por libro|mes: + lo que llegó, − lo que salió. */
   traspasos: Map<string, number>;
+  /** De lo movido, lo que salió de cada libro|mes para los dueños. */
+  retiros: Map<string, number>;
+  /** De lo movido, lo que los dueños le metieron a cada libro|mes. */
+  aportes: Map<string, number>;
 }
 
 /** Junta todo lo necesario para armar filas entre dos meses (incluidos). */
@@ -87,14 +91,11 @@ async function juntar(env: Env, ctx: Contexto, desdePer: string, hastaPer: strin
         WHERE a.libro_id IN ${enL.sql} AND a.fecha < ?${n + 1}
         ORDER BY a.fecha, a.creado_en`,
     ).bind(...enL.valores, hasta),
+    // Uno por uno: hace falta saber de quién es cada cuenta para separar los retiros.
     env.DB.prepare(
-      `SELECT libro_id, periodo, SUM(neto) AS total FROM (
-         SELECT desde_libro_id AS libro_id, substr(fecha, 1, 7) AS periodo, -monto AS neto FROM traspaso
-          WHERE desde_libro_id IN ${enL.sql} AND fecha >= ?${n + 1} AND fecha < ?${n + 2}
-         UNION ALL
-         SELECT hacia_libro_id AS libro_id, substr(fecha, 1, 7) AS periodo, monto AS neto FROM traspaso
-          WHERE hacia_libro_id IN ${enL.sql} AND fecha >= ?${n + 1} AND fecha < ?${n + 2}
-       ) GROUP BY libro_id, periodo`,
+      `${SELECT_TRASPASO}
+        WHERE (t.desde_libro_id IN ${enL.sql} OR t.hacia_libro_id IN ${enL.sql})
+          AND t.fecha >= ?${n + 1} AND t.fecha < ?${n + 2}`,
     ).bind(...enL.valores, desde, hasta),
   ]);
 
@@ -110,6 +111,18 @@ async function juntar(env: Env, ctx: Contexto, desdePer: string, hastaPer: strin
     return m;
   };
 
+  const neto = new Map<string, number>();
+  const retiros = new Map<string, number>();
+  const aportes = new Map<string, number>();
+  const sumarA = (m: Map<string, number>, k: string, v: number) => m.set(k, (m.get(k) ?? 0) + v);
+  for (const t of (traspasos.results as Fila[]).map(aTraspaso)) {
+    const per = periodoDe(t.fecha);
+    sumarA(neto, clave(t.desdeLibroId, per), -t.monto);
+    sumarA(neto, clave(t.haciaLibroId, per), t.monto);
+    if (t.clase === 'retiro') sumarA(retiros, clave(t.desdeLibroId, per), t.monto);
+    if (t.clase === 'aporte') sumarA(aportes, clave(t.haciaLibroId, per), t.monto);
+  }
+
   return {
     libros: (libros.results as Fila[]).map(aLibro),
     movs: sumar(movs.results as Fila[]),
@@ -120,7 +133,9 @@ async function juntar(env: Env, ctx: Contexto, desdePer: string, hastaPer: strin
     cerrados: new Set((cerrados.results as Fila[]).map((f) => String(f.periodo))),
     plan: sumar(plan.results as Fila[]),
     ajustes: (ajustes.results as Fila[]).map((f) => ({ ...aAjuste(f), resto: Number(f.resto ?? 0) })),
-    traspasos: new Map((traspasos.results as Fila[]).map((f) => [clave(String(f.libro_id), String(f.periodo)), Number(f.total)])),
+    traspasos: neto,
+    retiros,
+    aportes,
   };
 }
 
@@ -183,6 +198,8 @@ function fila(d: Datos, libroId: string, per: string): FilaResumen {
     origen: usarCierre ? 'cierre' : 'movimientos',
     plan: d.plan.get(clave(libroId, per)) ?? { ingresos: 0, gastos: 0 },
     traspasos: movido(per),
+    retiros: d.retiros.get(clave(libroId, per)) ?? 0,
+    aportes: d.aportes.get(clave(libroId, per)) ?? 0,
   };
 }
 
@@ -198,6 +215,12 @@ export async function resumenMes(env: Env, ctx: Contexto, per: string) {
     anterior: d.libros.map((l) => fila(d, l.id, anterior)),
     cerrado: d.cerrados.has(per),
     cierres: [...d.cierres.values()].filter((c) => c.periodo === per),
+    /** Lo que salió de cada libro para los dueños desde enero hasta este mes. */
+    retirosAnio: d.libros.map((l) => {
+      let total = 0;
+      for (let p = `${per.slice(0, 4)}-01`; p <= per; p = moverMes(p, 1)) total += d.retiros.get(clave(l.id, p)) ?? 0;
+      return { libroId: l.id, total };
+    }).filter((x) => x.total > 0),
     /** El último ajuste de saldo de cada libro, hasta este mes. */
     ajustes: d.libros.flatMap((l) => {
       const a = d.ajustes.filter((x) => x.libroId === l.id).at(-1);
