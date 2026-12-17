@@ -63,8 +63,9 @@ comprobar(init.result.capabilities.tools && init.result.serverInfo.name === 'ges
 const notif = await c.enviar({ jsonrpc: '2.0', method: 'notifications/initialized' });
 igual(notif.status, 202, 'la notificación initialized recibe 202');
 const lista = (await c.pedir('tools/list')).result.tools.map((t) => t.name);
-igual(lista.sort(), ['agregar_recurrente', 'ajustar_saldo', 'buscar_movimientos', 'cerrar_mes', 'deudas', 'marcar_pagado',
-  'pagos_pendientes', 'registrar_movimiento', 'ver_libros', 'ver_resumen'], 'Juan ve las 10 herramientas');
+igual(lista.sort(), ['agregar_cliente', 'agregar_recurrente', 'ajustar_saldo', 'buscar_movimientos', 'cambiar_cliente',
+  'cambiar_pago_fijo', 'cerrar_mes', 'deudas', 'marcar_pagado', 'pagos_pendientes', 'registrar_movimiento', 'ver_libros',
+  'ver_pagos_fijos', 'ver_resumen'], 'Juan ve las 14 herramientas');
 igual((await c.pedir('ping')).result, {}, 'ping');
 
 console.log('\n3. Desde Claude: registrar un gasto y pedir el resumen');
@@ -105,7 +106,7 @@ console.log('\n5. La clave de la pareja puede lo mismo que ella en la app');
 const e = mcp(claveEsposa, { porEncabezado: true });
 await e.pedir('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'prueba', version: '1' } });
 const listaE = (await e.pedir('tools/list')).result.tools.map((t) => t.name);
-comprobar(listaE.length === 8 && !listaE.includes('cerrar_mes'), 'no ve cerrar_mes (y entra con Authorization: Bearer)');
+comprobar(listaE.length === 12 && !listaE.includes('cerrar_mes') && !listaE.includes('ajustar_saldo'), 'no ve cerrar_mes (y entra con Authorization: Bearer)');
 const cerrarE = await e.herramienta('cerrar_mes', { mes: '2026-12', saldos: { Hogar: 0 } });
 comprobar(cerrarE.error, 'si lo intenta igual, no puede');
 const regE = await e.herramienta('registrar_movimiento', { libro: 'Juancito Ads', monto: 5 });

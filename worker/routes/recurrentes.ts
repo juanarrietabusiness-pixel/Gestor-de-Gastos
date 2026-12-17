@@ -72,7 +72,7 @@ export function leerRecurrente(body: Record<string, unknown>): DatosRecurrente {
   };
 }
 
-const FRECUENCIA: Record<string, string> = { mensual: 'al mes', quincenal: 'al mes, por quincena', anual: 'al año' };
+export const FRECUENCIA: Record<string, string> = { mensual: 'al mes', quincenal: 'al mes, por quincena', anual: 'al año' };
 
 export async function crearRecurrente(env: Env, ctx: Contexto, d: DatosRecurrente): Promise<string> {
   exigirLibro(ctx, d.libroId);
@@ -100,13 +100,18 @@ export async function crear(req: Request, env: Env, sesion: Sesion): Promise<Res
   return json({ id });
 }
 
-export async function editar(req: Request, env: Env, sesion: Sesion, id: string): Promise<Response> {
-  const ctx = await contexto(env, sesion);
+/**
+ * Cambia un pago fijo. Vale desde este mes: los pagos pendientes de este mes
+ * en adelante se vuelven a crear con los datos nuevos; los ya pagados quedan.
+ * Devuelve cómo estaba antes y qué cambió, en palabras.
+ */
+export async function editarRecurrente(
+  env: Env, ctx: Contexto, id: string, d: DatosRecurrente,
+): Promise<{ antes: Recurrente; cambios: string[] }> {
   const actual = await env.DB.prepare('SELECT * FROM recurrente WHERE id = ?1 AND household_id = ?2')
     .bind(id, ctx.householdId).first<Fila>();
   if (!actual) throw new ErrorHttp(404, 'Ese pago fijo no existe');
   exigirLibro(ctx, String(actual.libro_id));
-  const d = leerRecurrente(await cuerpo(req));
   exigirLibro(ctx, d.libroId);
 
   const antes = aRecurrente(actual);
@@ -118,6 +123,8 @@ export async function editar(req: Request, env: Env, sesion: Sesion, id: string)
   if (antes.nombre !== d.nombre) cambios.push(`antes "${antes.nombre}"`);
 
   const accion = antes.activo && !d.activo ? 'recurrente.cancelar' : 'recurrente.cambiar';
+  // Si deja de existir en el libro de antes, también se rehacen allá sus pagos (y diezmos).
+  const libros = antes.libroId === d.libroId ? [d.libroId] : [antes.libroId, d.libroId];
   await env.DB.batch([
     env.DB.prepare(
       `UPDATE recurrente SET libro_id = ?1, tipo = ?2, nombre = ?3, monto = ?4, frecuencia = ?5, dia = ?6, mes = ?7,
@@ -126,9 +133,15 @@ export async function editar(req: Request, env: Env, sesion: Sesion, id: string)
         WHERE id = ?15`,
     ).bind(d.libroId, d.tipo, d.nombre, d.monto, d.frecuencia, d.dia, d.mes, d.categoriaId, d.fuenteId, d.desde,
            d.hasta, d.activo ? 1 : 0, d.nota, Date.now(), id),
-    ...sentenciasRehacerPagos(env, ctx.householdId, id, d.libroId, periodoDe(hoyPanama())),
+    ...libros.flatMap((l) => sentenciasRehacerPagos(env, ctx.householdId, id, l, periodoDe(hoyPanama()))),
     anotar(env, ctx, accion, `${d.nombre}: ${cambios.join(', ') || 'sin cambios de monto'}`, d.libroId),
   ]);
+  return { antes, cambios };
+}
+
+export async function editar(req: Request, env: Env, sesion: Sesion, id: string): Promise<Response> {
+  const ctx = await contexto(env, sesion);
+  await editarRecurrente(env, ctx, id, leerRecurrente(await cuerpo(req)));
   await avisar(env, ctx, 'pagos');
   return json({ ok: true });
 }

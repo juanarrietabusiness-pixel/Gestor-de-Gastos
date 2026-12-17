@@ -10,7 +10,7 @@ import type { Sesion } from '../auth.ts';
 import type { Env } from '../env.ts';
 import type { Base, Persona } from '../../shared/tipos.ts';
 import { GRUPO_INGRESO, GRUPOS_GASTO } from '../../shared/tipos.ts';
-import { anotar, avisar, contexto, enLibros, exigirDueno, exigirLibro } from '../acceso.ts';
+import { anotar, avisar, contexto, enLibros, exigirDueno, exigirLibro, type Contexto } from '../acceso.ts';
 import { aCategoria, aFuente, aLibro, type Fila } from '../filas.ts';
 import {
   ErrorHttp, booleano, color, cuerpo, entero, json, nuevoId, ref, texto, unoDe,
@@ -187,37 +187,82 @@ export async function editarCategoria(req: Request, env: Env, sesion: Sesion, id
 
 // --- clientes, productos y negocios ---------------------------------------
 
-export async function crearFuente(req: Request, env: Env, sesion: Sesion): Promise<Response> {
-  const ctx = await contexto(env, sesion);
-  const body = await cuerpo(req);
-  const libroId = ref(body.libroId, 'libroId');
-  exigirLibro(ctx, libroId);
-  const nombre = texto(body.nombre, 'nombre', { max: 60, min: 1 });
-  const tipo = unoDe(body.tipo ?? 'cliente', ['cliente', 'producto', 'negocio'] as const, 'tipo');
+const comparable = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+
+/** Que no haya dos clientes/productos con el mismo nombre en un libro (sin importar tildes ni mayúsculas). */
+async function exigirNombreLibre(env: Env, libroId: string, nombre: string, salvo: string | null): Promise<void> {
+  const { results } = await env.DB.prepare('SELECT id, nombre FROM fuente WHERE libro_id = ?1')
+    .bind(libroId).all<{ id: string; nombre: string }>();
+  if (results.some((f) => f.id !== salvo && comparable(f.nombre) === comparable(nombre))) {
+    throw new ErrorHttp(409, `Ya hay uno que se llama ${nombre} en ese libro`);
+  }
+}
+
+/** Agrega un cliente, producto o negocio a un libro. No deja dos con el mismo nombre. */
+export async function nuevaFuente(
+  env: Env, ctx: Contexto, d: { libroId: string; nombre: string; tipo: 'cliente' | 'producto' | 'negocio' },
+): Promise<string> {
+  exigirLibro(ctx, d.libroId);
+  await exigirNombreLibre(env, d.libroId, d.nombre, null);
   const id = nuevoId();
   await env.DB.batch([
     env.DB.prepare(
       `INSERT INTO fuente (id, libro_id, nombre, tipo, orden, archivado, creado_en)
        VALUES (?1, ?2, ?3, ?4, (SELECT COALESCE(MAX(orden), -1) + 1 FROM fuente WHERE libro_id = ?2), 0, ?5)`,
-    ).bind(id, libroId, nombre, tipo, Date.now()),
-    anotar(env, ctx, 'fuente.crear', `Agregó ${tipo} ${nombre}`, libroId),
+    ).bind(id, d.libroId, d.nombre, d.tipo, Date.now()),
+    anotar(env, ctx, 'fuente.crear', `Agregó ${d.tipo} ${d.nombre}`, d.libroId),
   ]);
+  return id;
+}
+
+export async function crearFuente(req: Request, env: Env, sesion: Sesion): Promise<Response> {
+  const ctx = await contexto(env, sesion);
+  const body = await cuerpo(req);
+  const id = await nuevaFuente(env, ctx, {
+    libroId: ref(body.libroId, 'libroId'),
+    nombre: texto(body.nombre, 'nombre', { max: 60, min: 1 }),
+    tipo: unoDe(body.tipo ?? 'cliente', ['cliente', 'producto', 'negocio'] as const, 'tipo'),
+  });
   await avisar(env, ctx, 'base');
   return json({ id });
 }
 
+/**
+ * Renombra o archiva un cliente/producto. Sus pagos fijos que se llamaban
+ * igual que él cambian de nombre con él, para que no queden dos nombres.
+ */
+export async function cambiarFuente(
+  env: Env, ctx: Contexto, id: string, cambio: { nombre?: string; archivado?: boolean },
+): Promise<{ antes: string; nombre: string; archivado: boolean; libroId: string; pagosFijos: number }> {
+  const actual = await env.DB.prepare(
+    'SELECT f.* FROM fuente f JOIN libro l ON l.id = f.libro_id WHERE f.id = ?1 AND l.household_id = ?2',
+  ).bind(id, ctx.householdId).first<Fila>();
+  if (!actual) throw new ErrorHttp(404, 'No existe');
+  const libroId = String(actual.libro_id);
+  exigirLibro(ctx, libroId);
+  const antes = String(actual.nombre);
+  const nombre = cambio.nombre ?? antes;
+  const archivado = cambio.archivado ?? Number(actual.archivado) === 1;
+  const detalle = nombre !== antes
+    ? `Cambió el nombre de ${antes} a ${nombre}${archivado ? ' y lo archivó' : ''}`
+    : archivado !== (Number(actual.archivado) === 1) ? `${archivado ? 'Archivó' : 'Volvió a activar'} ${nombre}` : `Cambió ${nombre}`;
+  if (nombre !== antes) await exigirNombreLibre(env, libroId, nombre, id);
+  const [, renombrados] = await env.DB.batch([
+    env.DB.prepare('UPDATE fuente SET nombre = ?1, archivado = ?2 WHERE id = ?3').bind(nombre, archivado ? 1 : 0, id),
+    env.DB.prepare('UPDATE recurrente SET nombre = ?1, editado_en = ?2 WHERE fuente_id = ?3 AND nombre = ?4')
+      .bind(nombre, Date.now(), id, antes),
+    anotar(env, ctx, 'fuente.cambiar', detalle, libroId),
+  ]);
+  return { antes, nombre, archivado, libroId, pagosFijos: renombrados?.meta.changes ?? 0 };
+}
+
 export async function editarFuente(req: Request, env: Env, sesion: Sesion, id: string): Promise<Response> {
   const ctx = await contexto(env, sesion);
-  const actual = await env.DB.prepare('SELECT * FROM fuente WHERE id = ?1').bind(id).first<Fila>();
-  if (!actual) throw new ErrorHttp(404, 'No existe');
-  exigirLibro(ctx, String(actual.libro_id));
   const body = await cuerpo(req);
-  const nombre = body.nombre === undefined ? String(actual.nombre) : texto(body.nombre, 'nombre', { max: 60, min: 1 });
-  const archivado = body.archivado === undefined ? Number(actual.archivado) : booleano(body.archivado) ? 1 : 0;
-  await env.DB.batch([
-    env.DB.prepare('UPDATE fuente SET nombre = ?1, archivado = ?2 WHERE id = ?3').bind(nombre, archivado, id),
-    anotar(env, ctx, 'fuente.cambiar', `Cambió ${nombre}`, String(actual.libro_id)),
-  ]);
+  await cambiarFuente(env, ctx, id, {
+    nombre: body.nombre === undefined ? undefined : texto(body.nombre, 'nombre', { max: 60, min: 1 }),
+    archivado: body.archivado === undefined ? undefined : booleano(body.archivado),
+  });
   await avisar(env, ctx, 'base');
   return json({ ok: true });
 }

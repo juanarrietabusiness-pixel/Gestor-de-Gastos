@@ -62,6 +62,14 @@ export async function asegurarPagos(env: Env, householdId: string, periodo: stri
 
   const recurrentes = recs.results as unknown as FilaRecurrente[];
   const ya = new Set((existentes.results as Fila[]).map((f) => `${f.recurrente_id}:${f.quincena}`));
+  // Si un pago fijo cambió de "por quincena" a "una vez al mes" (o al revés) a
+  // mitad de mes, lo ya pagado se queda y no se crea el pago con la otra forma:
+  // si no, ese mes saldría dos veces.
+  const conMensual = new Set<string>();
+  const conQuincena = new Set<string>();
+  for (const f of existentes.results as Fila[]) {
+    (Number(f.quincena) === 0 ? conMensual : conQuincena).add(String(f.recurrente_id));
+  }
   const diezmoBp = new Map((libros.results as Fila[]).map((f) => [String(f.id), Number(f.diezmo_bp)]));
   const esperados = ingresosEsperados(recurrentes, periodo);
 
@@ -72,6 +80,7 @@ export async function asegurarPagos(env: Env, householdId: string, periodo: stri
       : r.monto;
     for (const p of pagosDelPeriodo(regla(r, monto), periodo)) {
       if (ya.has(`${r.id}:${p.quincena}`)) continue;
+      if ((p.quincena === 0 ? conQuincena : conMensual).has(r.id)) continue;
       nuevos.push(env.DB.prepare(
         `INSERT OR IGNORE INTO pago (id, household_id, recurrente_id, libro_id, periodo, quincena, fecha, monto, monto_plan,
                                      estado)

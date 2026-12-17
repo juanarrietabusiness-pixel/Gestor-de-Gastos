@@ -10,14 +10,17 @@
 import type { Env } from './env.ts';
 import type { Sesion } from './auth.ts';
 import { sha256Hex } from './auth.ts';
-import { avisar, contexto, type Contexto } from './acceso.ts';
+import { avisar, contexto, enLibros, type Contexto } from './acceso.ts';
 import { ErrorHttp, ErrorValidacion } from './http.ts';
 import { fechaCorta, hoyPanama, moverMes, nombreMes, periodoDe } from '../shared/quincena.ts';
-import type { Categoria, Fuente, Libro } from '../shared/tipos.ts';
+import type { Categoria, Fuente, Libro, Recurrente } from '../shared/tipos.ts';
 import { METODOS } from '../shared/tipos.ts';
 import { aCategoria, aFuente, aLibro, type Fila } from './filas.ts';
 import { buscarMovimientos, crearMovimiento } from './routes/movimientos.ts';
-import { crearRecurrente, marcarPagado, pagosDe } from './routes/recurrentes.ts';
+import {
+  crearRecurrente, editarRecurrente, listarRecurrentes, marcarPagado, pagosDe, type DatosRecurrente,
+} from './routes/recurrentes.ts';
+import { cambiarFuente, nuevaFuente } from './routes/libros.ts';
 import { listarDeudas } from './routes/deudas.ts';
 import { cerrarMes, resumenMes } from './routes/resumen.ts';
 import { ajustarSaldos } from './routes/ajustes.ts';
@@ -137,8 +140,72 @@ const HERRAMIENTAS: Herramienta[] = [
         categoria: { type: 'string' },
         desde: { type: 'string', description: 'Primer mes, YYYY-MM. Por defecto el actual.' },
         hasta: { type: 'string', description: 'Último mes, YYYY-MM. Vacío si no termina.' },
+        cliente: { type: 'string', description: 'Cliente, producto o negocio del libro (ver_libros), si aplica.' },
       },
       required: ['libro', 'nombre', 'monto'],
+    },
+  },
+  {
+    name: 'ver_pagos_fijos',
+    title: 'Ver los pagos y cobros fijos',
+    description: 'Lista los pagos y cobros fijos de cada libro: monto, si va por quincena o una vez al mes, el día y el cliente. Úsala antes de cambiar uno o de agregar otro, para no repetirlo.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        libro: LIBRO,
+        incluir_cancelados: { type: 'boolean', description: 'Si también se muestran los cancelados. Por defecto no.' },
+      },
+    },
+  },
+  {
+    name: 'cambiar_pago_fijo',
+    title: 'Cambiar o cancelar un pago fijo',
+    description: 'Cambia un pago o cobro fijo: nombre, monto, si va por quincena (el 15 y el 30) o una vez al mes y qué día, categoría, cliente o último mes. Con activo=false se cancela (lo ya pagado queda en el historial); con activo=true se reactiva. Vale desde el mes actual: lo pendiente se rehace con los datos nuevos y lo ya pagado o cobrado no se toca ni se duplica. Solo se manda lo que cambia.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        nombre: { type: 'string', description: 'Nombre actual del pago fijo (ver_pagos_fijos).' },
+        libro: { ...LIBRO, description: 'Libro del pago fijo, si hay dos con el mismo nombre.' },
+        nuevo_nombre: { type: 'string' },
+        monto: { type: 'number', description: 'Total del mes (o del año si es anual), en dólares.' },
+        frecuencia: { type: 'string', enum: ['mensual', 'quincenal', 'anual'], description: 'mensual: una vez al mes, el día que diga "dia". quincenal: el monto se parte el 15 y el 30.' },
+        dia: { type: 'integer', minimum: 1, maximum: 31, description: 'Día de pago si es mensual o anual (30 = fin de mes).' },
+        mes_del_anio: { type: 'integer', minimum: 1, maximum: 12, description: 'Solo si es anual.' },
+        categoria: { type: 'string' },
+        cliente: { type: 'string', description: 'Cliente, producto o negocio del libro. Vacío para quitarlo.' },
+        hasta: { type: 'string', description: 'Último mes, YYYY-MM. Vacío si no termina.' },
+        activo: { type: 'boolean', description: 'false cancela el pago fijo; true lo reactiva.' },
+      },
+      required: ['nombre'],
+    },
+  },
+  {
+    name: 'agregar_cliente',
+    title: 'Agregar un cliente o producto',
+    description: 'Agrega un cliente, producto o negocio a un libro, para usarlo en movimientos y pagos fijos.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        libro: LIBRO,
+        nombre: { type: 'string' },
+        tipo: { type: 'string', enum: ['cliente', 'producto', 'negocio'], description: 'Por defecto, cliente.' },
+      },
+      required: ['libro', 'nombre'],
+    },
+  },
+  {
+    name: 'cambiar_cliente',
+    title: 'Renombrar o archivar un cliente',
+    description: 'Cambia el nombre de un cliente, producto o negocio, o lo archiva (deja de salir para escoger; su historial queda). Sus movimientos de antes quedan con el nombre nuevo, y sus pagos fijos que se llamaban igual también cambian de nombre.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        nombre: { type: 'string', description: 'Nombre actual (ver_libros).' },
+        libro: { ...LIBRO, description: 'Libro del cliente, si hay dos con el mismo nombre.' },
+        nuevo_nombre: { type: 'string' },
+        archivar: { type: 'boolean', description: 'true lo archiva; false lo vuelve a activar.' },
+      },
+      required: ['nombre'],
     },
   },
   {
@@ -217,6 +284,44 @@ function buscarPorNombre<T extends { nombre: string }>(lista: T[], nombre: strin
     ?? lista.find((x) => plano(x.nombre).startsWith(q))
     ?? lista.find((x) => plano(x.nombre).includes(q) || q.includes(plano(x.nombre)));
 }
+
+/**
+ * Uno solo por nombre. Si hay varios con el mismo nombre (en distintos
+ * libros) o el nombre es ambiguo, pide precisar en vez de escoger al azar.
+ */
+function unoPorNombre<T extends { nombre: string; libroId: string }>(
+  lista: T[], nombre: unknown, que: string, dondeEsta: (x: T) => string,
+): T {
+  if (typeof nombre !== 'string' || !nombre.trim()) throw new ErrorValidacion(`Falta el nombre del ${que}`);
+  const q = plano(nombre);
+  const niveles = [
+    lista.filter((x) => plano(x.nombre) === q),
+    lista.filter((x) => plano(x.nombre).startsWith(q)),
+    lista.filter((x) => plano(x.nombre).includes(q) || q.includes(plano(x.nombre))),
+  ];
+  const hallados = niveles.find((n) => n.length > 0) ?? [];
+  if (hallados.length === 1) return hallados[0];
+  if (hallados.length === 0) {
+    throw new ErrorValidacion(`No encuentro un ${que} que se llame "${nombre}". Opciones: ${lista.map((x) => x.nombre).join(', ') || 'ninguno'}`);
+  }
+  throw new ErrorValidacion(`Hay ${hallados.length} que se parecen a "${nombre}": ${hallados.map((x) => `${x.nombre} (${dondeEsta(x)})`).join(', ')}. Di el nombre exacto o el libro.`);
+}
+
+const MESES_CORTOS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+
+/** "por quincena ($200.00 el 15 y $200.00 el 30)", "una vez al mes, el día 30", "al año, el 5 de mar". */
+function cuando(r: Pick<Recurrente, 'frecuencia' | 'monto' | 'dia' | 'mes'>): string {
+  if (r.frecuencia === 'quincenal') {
+    const primera = Math.ceil(r.monto / 2);
+    return `por quincena (${usd(primera)} el 15 y ${usd(r.monto - primera)} el 30)`;
+  }
+  if (r.frecuencia === 'anual') return `al año, el ${r.dia} de ${MESES_CORTOS[(r.mes ?? 1) - 1]}`;
+  return `una vez al mes, el día ${r.dia}`;
+}
+
+const ESTADO_PAGO: Record<string, [string, string]> = {
+  pendiente: ['pendiente', 'pendiente'], pagado: ['pagado', 'cobrado'], omitido: ['omitido', 'omitido'],
+};
 
 interface Catalogo {
   libros: Libro[];
@@ -377,14 +482,158 @@ async function ejecutar(env: Env, ctx: Contexto, nombre: string, a: Record<strin
       const desde = typeof a.desde === 'string' && /^\d{4}-\d{2}$/.test(a.desde) ? a.desde : periodoDe(hoyPanama());
       const hasta = typeof a.hasta === 'string' && /^\d{4}-\d{2}$/.test(a.hasta) ? a.hasta : null;
       const monto = aCentavos(a.monto);
+      const fuentes = cat.fuentes.filter((f) => f.libroId === libro.id);
+      const fuente = typeof a.cliente === 'string' && a.cliente.trim()
+        ? unoPorNombre(fuentes, a.cliente, `cliente de ${libro.nombre}`, () => libro.nombre)
+        : tipo === 'ingreso' ? fuentes.find((f) => plano(f.nombre) === plano(String(a.nombre))) : undefined;
       await crearRecurrente(env, ctx, {
         libroId: libro.id, tipo, nombre: String(a.nombre).trim().slice(0, 60), monto, frecuencia,
         dia: Math.min(Math.max(Number(a.dia ?? 30) || 30, 1), 31),
         mes: frecuencia === 'anual' ? Math.min(Math.max(Number(a.mes_del_anio ?? 1) || 1, 1), 12) : null,
-        categoriaId: categoria?.id ?? null, fuenteId: null, desde, hasta, activo: true, nota: null,
+        categoriaId: categoria?.id ?? null, fuenteId: fuente?.id ?? null, desde, hasta, activo: true, nota: null,
       });
       await avisar(env, ctx, 'pagos');
       return `Listo: nuevo ${tipo === 'gasto' ? 'pago' : 'cobro'} fijo "${String(a.nombre)}" de ${usd(monto)} ${frecuencia === 'quincenal' ? 'al mes, partido el 15 y el 30' : frecuencia === 'anual' ? 'al año' : `al mes, el día ${Number(a.dia ?? 30) || 30}`}, en ${libro.nombre}.`;
+    }
+
+    case 'ver_pagos_fijos': {
+      const soloLibro = libroDe(cat, a.libro);
+      const todos = (await listarRecurrentes(env, ctx)).filter((r) => !soloLibro || r.libroId === soloLibro.id);
+      const conCancelados = a.incluir_cancelados === true;
+      const nombreFuente = (id: string | null) => cat.fuentes.find((f) => f.id === id)?.nombre;
+      const linea = (r: Recurrente) => [
+        `- ${r.nombre} · ${r.formula === 'diezmo' ? `se calcula solo (${r.nota ?? 'diezmo'}), ${cuando(r)}` : `${usd(r.monto)} ${cuando(r)}`}`,
+        nombreFuente(r.fuenteId) && nombreFuente(r.fuenteId) !== r.nombre ? ` · cliente ${nombreFuente(r.fuenteId)}` : '',
+        r.hasta ? ` · hasta ${r.hasta}` : '',
+        r.desde > periodoDe(hoyPanama()) ? ` · empieza ${r.desde}` : '',
+      ].join('');
+      const alMes = (rs: Recurrente[]) => rs.filter((r) => r.frecuencia !== 'anual').reduce((t, r) => t + r.monto, 0);
+      const bloques = cat.libros.filter((l) => !soloLibro || l.id === soloLibro.id).map((l) => {
+        const rs = todos.filter((r) => r.libroId === l.id);
+        const activos = rs.filter((r) => r.activo);
+        const cobros = activos.filter((r) => r.tipo === 'ingreso');
+        const pagos = activos.filter((r) => r.tipo === 'gasto');
+        const cancelados = rs.filter((r) => !r.activo);
+        return [
+          `## ${l.nombre}`,
+          cobros.length ? `Cobros fijos (${usd(alMes(cobros))} al mes):\n${cobros.map(linea).join('\n')}` : 'Sin cobros fijos.',
+          pagos.length ? `Pagos fijos (${usd(alMes(pagos))} al mes):\n${pagos.map(linea).join('\n')}` : 'Sin pagos fijos.',
+          conCancelados && cancelados.length ? `Cancelados:\n${cancelados.map(linea).join('\n')}` : '',
+        ].filter(Boolean).join('\n');
+      });
+      return bloques.join('\n\n') || 'No hay libros.';
+    }
+
+    case 'cambiar_pago_fijo': {
+      const soloLibro = libroDe(cat, a.libro);
+      const recs = (await listarRecurrentes(env, ctx)).filter((r) => !soloLibro || r.libroId === soloLibro.id);
+      const r = unoPorNombre(recs, a.nombre, 'pago fijo', (x) => nombreLibro(x.libroId));
+      const libro = cat.libros.find((l) => l.id === r.libroId);
+      if (!libro) throw new ErrorValidacion('Ese pago fijo está en un libro archivado');
+      const d: DatosRecurrente = {
+        libroId: r.libroId, tipo: r.tipo, nombre: r.nombre, monto: r.monto, frecuencia: r.frecuencia, dia: r.dia,
+        mes: r.mes, categoriaId: r.categoriaId, fuenteId: r.fuenteId, desde: r.desde, hasta: r.hasta,
+        activo: r.activo, nota: r.nota,
+      };
+      const cambia: string[] = [];
+      if (typeof a.nuevo_nombre === 'string' && a.nuevo_nombre.trim()) {
+        d.nombre = a.nuevo_nombre.trim().slice(0, 60); cambia.push('nombre');
+      }
+      if (a.monto !== undefined && a.monto !== null && a.monto !== '') {
+        d.monto = aCentavos(a.monto);
+        if (d.monto < 0) throw new ErrorValidacion('El monto no puede ser negativo');
+        cambia.push('monto');
+      }
+      if (a.frecuencia !== undefined) {
+        if (a.frecuencia !== 'mensual' && a.frecuencia !== 'quincenal' && a.frecuencia !== 'anual') {
+          throw new ErrorValidacion('frecuencia va como mensual, quincenal o anual');
+        }
+        d.frecuencia = a.frecuencia; cambia.push('frecuencia');
+      }
+      if (a.dia !== undefined) {
+        const dia = Number(a.dia);
+        if (!Number.isInteger(dia) || dia < 1 || dia > 31) throw new ErrorValidacion('El día va de 1 a 31');
+        d.dia = dia; cambia.push('día');
+      }
+      if (a.mes_del_anio !== undefined) {
+        const mes = Number(a.mes_del_anio);
+        if (!Number.isInteger(mes) || mes < 1 || mes > 12) throw new ErrorValidacion('mes_del_anio va de 1 a 12');
+        d.mes = mes; cambia.push('mes');
+      }
+      d.mes = d.frecuencia === 'anual' ? d.mes ?? 1 : null;
+      if (typeof a.categoria === 'string' && a.categoria.trim()) {
+        const cats = cat.categorias.filter((c) => c.libroId === r.libroId && c.tipo === r.tipo);
+        d.categoriaId = unoPorNombre(cats, a.categoria, `categoría de ${libro.nombre}`, () => libro.nombre).id;
+        cambia.push('categoría');
+      }
+      if (typeof a.cliente === 'string') {
+        const fuentes = cat.fuentes.filter((f) => f.libroId === r.libroId);
+        d.fuenteId = a.cliente.trim() ? unoPorNombre(fuentes, a.cliente, `cliente de ${libro.nombre}`, () => libro.nombre).id : null;
+        cambia.push('cliente');
+      }
+      if (typeof a.hasta === 'string') {
+        if (a.hasta && !/^\d{4}-(0[1-9]|1[0-2])$/.test(a.hasta)) throw new ErrorValidacion('hasta va como YYYY-MM');
+        d.hasta = a.hasta || null;
+        if (d.hasta && d.hasta < d.desde) throw new ErrorValidacion('El último mes no puede ser antes del primero');
+        cambia.push('último mes');
+      }
+      if (typeof a.activo === 'boolean') { d.activo = a.activo; cambia.push(a.activo ? 'reactivar' : 'cancelar'); }
+      if (cambia.length === 0) {
+        throw new ErrorValidacion('Dime qué cambiar: nuevo_nombre, monto, frecuencia, dia, categoria, cliente, hasta o activo');
+      }
+
+      await editarRecurrente(env, ctx, r.id, d);
+      await avisar(env, ctx, 'pagos');
+      const per = periodoDe(hoyPanama());
+      const { pagos } = await pagosDe(env, ctx, per);
+      const delMes = pagos.filter((p) => p.recurrenteId === r.id);
+      const cobro = r.tipo === 'ingreso';
+      const ahora = r.formula === 'diezmo' ? `se calcula solo, ${cuando(d)}` : `${usd(d.monto)} ${cuando(d)}`;
+      return [
+        !d.activo
+          ? `Listo: ${d.nombre} (${libro.nombre}) quedó cancelado. Desde este mes ya no se crean sus ${cobro ? 'cobros' : 'pagos'}; lo ya ${cobro ? 'cobrado' : 'pagado'} queda en el historial.`
+          : `Listo: ${d.nombre} (${libro.nombre}) ahora es ${ahora}.${r.nombre !== d.nombre ? ` Antes se llamaba ${r.nombre}.` : ''}`,
+        d.activo && (r.monto !== d.monto || r.frecuencia !== d.frecuencia || r.dia !== d.dia)
+          ? `Antes: ${usd(r.monto)} ${cuando(r)}.` : '',
+        `Vale desde ${nombreMes(per)}: lo pendiente se rehízo y lo ya ${cobro ? 'cobrado' : 'pagado'} no se tocó.`,
+        delMes.length
+          ? `${nombreMes(per, false)[0].toUpperCase()}${nombreMes(per, false).slice(1)}: ${delMes.map((p) => `${fechaCorta(p.fecha)} ${usd(p.monto)} ${ESTADO_PAGO[p.estado]?.[cobro ? 1 : 0] ?? p.estado}`).join(' · ')}`
+          : d.activo ? `En ${nombreMes(per, false)} no le toca nada más.` : '',
+      ].filter(Boolean).join('\n');
+    }
+
+    case 'agregar_cliente': {
+      const libro = libroDe(cat, a.libro, true);
+      const nombreC = typeof a.nombre === 'string' ? a.nombre.trim().slice(0, 60) : '';
+      if (!nombreC) throw new ErrorValidacion('Falta el nombre');
+      const tipoF = a.tipo === 'producto' || a.tipo === 'negocio' ? a.tipo : 'cliente';
+      await nuevaFuente(env, ctx, { libroId: libro.id, nombre: nombreC, tipo: tipoF });
+      await avisar(env, ctx, 'base');
+      return `Listo: ${tipoF} ${nombreC} agregado en ${libro.nombre}.`;
+    }
+
+    case 'cambiar_cliente': {
+      const soloLibro = libroDe(cat, a.libro);
+      const enL = enLibros(ctx, 1);
+      const { results } = await env.DB.prepare(
+        `SELECT * FROM fuente WHERE libro_id IN ${enL.sql} ORDER BY archivado, orden`,
+      ).bind(...enL.valores).all<Fila>();
+      const fuentes = results.map(aFuente)
+        .filter((f) => cat.libros.some((l) => l.id === f.libroId) && (!soloLibro || f.libroId === soloLibro.id));
+      const f = unoPorNombre(fuentes, a.nombre, 'cliente', (x) => nombreLibro(x.libroId));
+      const nuevo = typeof a.nuevo_nombre === 'string' && a.nuevo_nombre.trim() ? a.nuevo_nombre.trim().slice(0, 60) : undefined;
+      const archivar = typeof a.archivar === 'boolean' ? a.archivar : undefined;
+      if (nuevo === undefined && archivar === undefined) throw new ErrorValidacion('Dime el nuevo_nombre o si lo archivo (archivar)');
+      const hecho = await cambiarFuente(env, ctx, f.id, { nombre: nuevo, archivado: archivar });
+      await avisar(env, ctx, 'base');
+      return [
+        hecho.nombre !== hecho.antes
+          ? `Listo: ${hecho.antes} ahora se llama ${hecho.nombre} en ${nombreLibro(hecho.libroId)}. Sus movimientos de antes salen con el nombre nuevo.`
+          : `Listo: ${hecho.nombre} (${nombreLibro(hecho.libroId)}).`,
+        hecho.pagosFijos ? `También cambié el nombre de ${hecho.pagosFijos === 1 ? 'su pago fijo' : `sus ${hecho.pagosFijos} pagos fijos`}.` : '',
+        archivar === true ? 'Quedó archivado: ya no sale para escoger, pero su historial queda.' : '',
+        archivar === false && f.archivado ? 'Volvió a estar activo.' : '',
+      ].filter(Boolean).join('\n');
     }
 
     case 'buscar_movimientos': {

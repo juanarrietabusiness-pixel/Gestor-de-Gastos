@@ -23,7 +23,8 @@ Google ni servicios de terceros.
   meses. Todo queda en la bitácora.
 - **En vivo.** Lo que carga uno aparece en el teléfono del otro sin refrescar.
 - **Desde Claude.** Un servidor MCP con una clave por persona: registrar,
-  consultar el resumen, marcar pagos, buscar movimientos.
+  consultar el resumen, marcar pagos, buscar movimientos, y cambiar o
+  cancelar pagos fijos y clientes.
 - **Instalable.** PWA: se agrega a la pantalla de inicio y abre como app.
 
 El código nació del gestor de Abrinay
@@ -205,6 +206,7 @@ limpia (borrar `.wrangler/state` antes de cada una):
 | `prueba-fase4.mjs` | El MCP: registrar un gasto y pedir el resumen desde Claude |
 | `prueba-fase5.mjs` | El Excel anual de renta abre bien (openpyxl y LibreOffice) |
 | `prueba-ajuste.mjs` | Ajustar el saldo de hoy: el estimado, los permisos y el cierre |
+| `prueba-pagos-fijos.mjs` | Cambiar, cancelar y renombrar desde Claude, con el caso real de Juancito: sin duplicar lo ya cobrado |
 | `prueba-consejero.mjs` | El consejero contra un Claude de mentira, sin gastar |
 
 ```bash
@@ -269,9 +271,16 @@ versión anterior queda intacto en la base.
 En **Más → Claude** cada persona crea su clave (se muestra una sola vez) y la
 pega en Claude como conector, con la URL `…/mcp/<clave>`. Herramientas:
 registrar movimiento, ver resumen, ver libros, pagos pendientes, marcar
-pagado, agregar pago fijo, buscar movimientos, deudas, y —solo Juan— ajustar
-el saldo de hoy y cerrar mes. Cada clave ve lo mismo que su dueño en la app, y lo que se registra
-queda a su nombre en la bitácora.
+pagado, ver pagos fijos, agregar pago fijo, cambiar o cancelar un pago fijo,
+agregar cliente, renombrar o archivar cliente, buscar movimientos, deudas, y
+—solo Juan— ajustar el saldo de hoy y cerrar mes. Cada clave ve lo mismo que
+su dueño en la app, y lo que se registra queda a su nombre en la bitácora.
+
+Cambiar un pago fijo vale desde el mes en curso: lo pendiente se rehace con
+los datos nuevos y lo ya pagado o cobrado se queda. Si pasa de "por quincena"
+a "una vez al mes" (o al revés) con una parte ya cobrada, ese mes no se crea
+el pago con la forma nueva, para no cobrarlo dos veces. Renombrar un cliente
+también renombra sus pagos fijos que se llamaban igual.
 
 ## El consejero
 
