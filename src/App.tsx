@@ -24,6 +24,7 @@ import { Bitacora } from './pages/mas/Bitacora.tsx';
 import { Renta } from './pages/mas/Renta.tsx';
 import { Cuenta } from './pages/mas/Cuenta.tsx';
 import { Consejero } from './pages/Consejero.tsx';
+import { HojaCuenta } from './components/HojaCuenta.tsx';
 import { cn } from './lib/utils.ts';
 
 interface Lugar { pantalla: Pantalla; seccion: Seccion | null }
@@ -74,7 +75,8 @@ function Dentro() {
   const [lugar, setLugar] = useState<Lugar>({ pantalla: 'inicio', seccion: null });
   const [registro, setRegistro] = useState<{ editando: Movimiento | null; prellenado: Prellenado | null } | null>(null);
   const [cierrePedido, setCierrePedido] = useState(false);
-  const { setPeriodo } = useApp();
+  const [nuevaCuenta, setNuevaCuenta] = useState(false);
+  const { setPeriodo, setLibroActivo } = useApp();
   const lugarRef = useRef(lugar);
   lugarRef.current = lugar;
 
@@ -113,7 +115,7 @@ function Dentro() {
   };
 
   let contenido;
-  if (lugar.pantalla === 'inicio') contenido = <Inicio alEditar={editar} alIr={irDesdeInicio} />;
+  if (lugar.pantalla === 'inicio') contenido = <Inicio alEditar={editar} alIr={irDesdeInicio} alNuevaCuenta={() => setNuevaCuenta(true)} />;
   else if (lugar.pantalla === 'movimientos') contenido = <Movimientos alEditar={editar} />;
   else if (lugar.pantalla === 'resumen') {
     contenido = (
@@ -129,7 +131,7 @@ function Dentro() {
       case 'deudas': contenido = <Deudas alVolver={volverAMas} />; break;
       case 'renta': contenido = <Renta alVolver={volverAMas} />; break;
       case 'claude': contenido = <Claude alVolver={volverAMas} />; break;
-      case 'libros': contenido = <Libros alVolver={volverAMas} />; break;
+      case 'libros': contenido = <Libros alVolver={volverAMas} alNuevaCuenta={() => setNuevaCuenta(true)} />; break;
       case 'personas': contenido = <Personas alVolver={volverAMas} />; break;
       case 'bitacora': contenido = <Bitacora alVolver={volverAMas} />; break;
       case 'cuenta': contenido = <Cuenta alVolver={volverAMas} />; break;
@@ -146,9 +148,12 @@ function Dentro() {
         pantalla={lugar.pantalla}
         alCambiar={(p) => ir({ pantalla: p, seccion: null })}
         alRegistrar={() => setRegistro({ editando: null, prellenado: null })}
+        alNuevaCuenta={() => setNuevaCuenta(true)}
+        amplio={lugar.pantalla !== 'mas' || lugar.seccion === null}
       >
         {contenido}
       </Marco>
+      <HojaCuenta abierta={nuevaCuenta} alCerrar={() => setNuevaCuenta(false)} alCrear={() => setLibroActivo(null)} />
       <Registro
         abierto={registro !== null}
         alCerrar={() => setRegistro(null)}

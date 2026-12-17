@@ -1,6 +1,7 @@
 /**
  * Armazón: barra de abajo con cuatro lugares (Inicio, Movimientos, Resumen,
- * Más) y el botón + para registrar. En pantalla grande, barra lateral.
+ * Más) y el botón + para registrar. En pantalla grande, barra lateral con las
+ * cuentas, y los tableros usan todo el ancho.
  */
 
 import type { ReactNode } from 'react';
@@ -18,13 +19,17 @@ const DESTINOS: { id: Pantalla; etiqueta: string; icono: string }[] = [
   { id: 'mas', etiqueta: 'Más', icono: 'ellipsis' },
 ];
 
-export function Marco({ pantalla, alCambiar, alRegistrar, children }: {
+export function Marco({ pantalla, alCambiar, alRegistrar, alNuevaCuenta, amplio, children }: {
   pantalla: Pantalla;
   alCambiar: (p: Pantalla) => void;
   alRegistrar: () => void;
+  alNuevaCuenta: () => void;
+  /** Tableros (Inicio, Resumen, Movimientos) usan todo el ancho en computadora; los ajustes, una columna. */
+  amplio: boolean;
   children: ReactNode;
 }) {
-  const { base, enLinea, estadoLive } = useApp();
+  const { base, enLinea, estadoLive, libros, libroActivo, setLibroActivo, esDueno } = useApp();
+  const cuentas = libros.filter((l) => !l.archivado);
   const pareja = base?.personas.find((p) => p.id !== base.yo.id);
   const parejaEnLinea = pareja ? enLinea.includes(pareja.id) : false;
 
@@ -38,7 +43,7 @@ export function Marco({ pantalla, alCambiar, alRegistrar, children }: {
           </div>
           <span className="t-seccion font-semibold txt tracking-tight">Nuestros libros</span>
         </div>
-        <nav className="flex-1 space-y-1">
+        <nav className="space-y-1">
           {DESTINOS.map((d) => (
             <button
               key={d.id}
@@ -53,6 +58,35 @@ export function Marco({ pantalla, alCambiar, alRegistrar, children }: {
             </button>
           ))}
         </nav>
+        {/* Cuentas: tocar una la muestra sola en el Inicio */}
+        <div className="mt-6 min-h-0 overflow-y-auto sin-barra">
+          <p className="t-nota font-semibold uppercase tracking-wide txt-3 px-3 mb-1.5">Cuentas</p>
+          <div className="space-y-0.5">
+            {cuentas.map((l) => (
+              <button
+                key={l.id}
+                onClick={() => { setLibroActivo(libroActivo === l.id ? null : l.id); alCambiar('inicio'); }}
+                className={cn(
+                  'w-full flex items-center gap-2.5 px-3 min-h-9 rounded-xl t-fila transition-all duration-100',
+                  libroActivo === l.id && pantalla === 'inicio' ? 'superficie-2 txt font-medium' : 'txt-2 hover:superficie-2',
+                )}
+              >
+                <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: l.color }} />
+                <span className="truncate flex-1 text-left">{l.nombre}</span>
+                {l.tipo === 'ahorro' && <Icono nombre="piggy-bank" size={14} className="txt-3" />}
+              </button>
+            ))}
+            {esDueno && (
+              <button
+                onClick={alNuevaCuenta}
+                className="w-full flex items-center gap-2.5 px-3 min-h-9 rounded-xl t-fila txt-3 hover:superficie-2 hover:txt-2"
+              >
+                <Plus size={14} /> Nueva cuenta
+              </button>
+            )}
+          </div>
+        </div>
+        <div className="flex-1" />
         <button
           onClick={alRegistrar}
           className="mt-6 bg-marca-600 hover:brightness-110 active:scale-[0.97] text-white min-h-12 rounded-2xl font-semibold flex items-center justify-center gap-2 shadow-md shadow-marca-600/30"
@@ -70,7 +104,10 @@ export function Marco({ pantalla, alCambiar, alRegistrar, children }: {
         </div>
       </aside>
 
-      <main className="flex-1 w-full max-w-2xl mx-auto px-4 pt-3 pb-40 md:pb-10 md:px-8 md:pt-8 safe-top">
+      <main className={cn(
+        'flex-1 w-full max-w-2xl mx-auto px-4 pt-3 pb-40 md:pb-10 md:px-8 md:pt-8 safe-top min-w-0',
+        amplio ? 'lg:max-w-6xl lg:px-10 2xl:max-w-7xl' : 'lg:max-w-3xl',
+      )}>
         {children}
       </main>
 

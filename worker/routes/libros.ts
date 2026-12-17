@@ -9,7 +9,7 @@
 import type { Sesion } from '../auth.ts';
 import type { Env } from '../env.ts';
 import type { Base, Persona } from '../../shared/tipos.ts';
-import { GRUPO_INGRESO, GRUPOS_GASTO } from '../../shared/tipos.ts';
+import { GRUPO_INGRESO, GRUPOS_GASTO, TIPOS_LIBRO } from '../../shared/tipos.ts';
 import { anotar, avisar, contexto, enLibros, exigirDueno, exigirLibro, type Contexto } from '../acceso.ts';
 import { aCategoria, aFuente, aLibro, type Fila } from '../filas.ts';
 import {
@@ -73,10 +73,20 @@ export async function base(_req: Request, env: Env, sesion: Sesion): Promise<Res
 
 // --- libros (solo el dueño) ----------------------------------------------
 
+const CATEGORIAS_INICIALES: Record<(typeof TIPOS_LIBRO)[number], [string, 'ingreso' | 'gasto', string, string][]> = {
+  negocio: [['Ingresos', 'ingreso', 'Ingresos', 'coins'], ['Varios', 'gasto', 'Gastos variables', 'circle-ellipsis']],
+  hogar: [['Ingresos', 'ingreso', 'Ingresos', 'coins'], ['Varios', 'gasto', 'Gastos variables', 'circle-ellipsis']],
+  ahorro: [
+    ['Depósitos', 'ingreso', 'Ingresos', 'piggy-bank'],
+    ['Intereses', 'ingreso', 'Ingresos', 'percent'],
+    ['Retiros', 'gasto', 'Gastos variables', 'arrow-up-right'],
+  ],
+};
+
 function datosLibro(body: Record<string, unknown>) {
   return {
     nombre: texto(body.nombre, 'nombre', { max: 40, min: 1 }),
-    tipo: unoDe(body.tipo ?? 'negocio', ['negocio', 'hogar'] as const, 'tipo'),
+    tipo: unoDe(body.tipo ?? 'negocio', TIPOS_LIBRO, 'tipo'),
     color: color(body.color, '#10b981'),
     icono: texto(body.icono ?? 'briefcase', 'icono', { max: 40, min: 1 }),
     diezmoBase: body.diezmoBase === null || body.diezmoBase === undefined || body.diezmoBase === ''
@@ -90,6 +100,12 @@ export async function crearLibro(req: Request, env: Env, sesion: Sesion): Promis
   const ctx = await contexto(env, sesion);
   exigirDueno(ctx, 'Crear libros');
   const d = datosLibro(await cuerpo(req));
+  // Dos cuentas con el mismo nombre confunden; las archivadas también cuentan.
+  const { results: otros } = await env.DB.prepare('SELECT nombre FROM libro WHERE household_id = ?1')
+    .bind(ctx.householdId).all<{ nombre: string }>();
+  if (otros.some((l) => comparable(l.nombre) === comparable(d.nombre))) {
+    throw new ErrorHttp(409, `Ya hay una cuenta que se llama ${d.nombre}`);
+  }
   const id = nuevoId();
   await env.DB.batch([
     env.DB.prepare(
@@ -98,15 +114,11 @@ export async function crearLibro(req: Request, env: Env, sesion: Sesion): Promis
        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
                (SELECT COALESCE(MAX(orden), -1) + 1 FROM libro WHERE household_id = ?2), 0, ?10)`,
     ).bind(id, ctx.householdId, d.nombre, d.tipo, d.color, d.icono, d.diezmoBase, d.diezmoBp, d.generosidadBp, Date.now()),
-    // Cada libro nace con una categoría de ingreso y una de gasto, para poder registrar ya.
-    env.DB.prepare(
+    // Cada libro nace con categorías para poder registrar ya.
+    ...CATEGORIAS_INICIALES[d.tipo].map(([nombre, tipo, grupo, icono], orden) => env.DB.prepare(
       `INSERT INTO categoria (id, libro_id, nombre, tipo, grupo, deducible, icono, orden, archivado, creado_en)
-       VALUES (?1, ?2, 'Ingresos', 'ingreso', 'Ingresos', 0, 'coins', 0, 0, ?3)`,
-    ).bind(nuevoId(), id, Date.now()),
-    env.DB.prepare(
-      `INSERT INTO categoria (id, libro_id, nombre, tipo, grupo, deducible, icono, orden, archivado, creado_en)
-       VALUES (?1, ?2, 'Varios', 'gasto', 'Gastos variables', 0, 'circle-ellipsis', 1, 0, ?3)`,
-    ).bind(nuevoId(), id, Date.now()),
+       VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7, 0, ?8)`,
+    ).bind(nuevoId(), id, nombre, tipo, grupo, icono, orden, Date.now())),
     anotar(env, ctx, 'libro.crear', `Creó el libro ${d.nombre}`, id),
   ]);
   await avisar(env, ctx, 'base');

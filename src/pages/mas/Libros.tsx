@@ -14,7 +14,7 @@ import { Subencabezado } from '../Mas.tsx';
 
 const TIPO_FUENTE: Record<TipoFuente, string> = { cliente: 'Cliente', producto: 'Producto', negocio: 'Negocio' };
 
-export function Libros({ alVolver }: { alVolver: () => void }) {
+export function Libros({ alVolver, alNuevaCuenta }: { alVolver: () => void; alNuevaCuenta: () => void }) {
   const { libros, base, libro, esDueno } = useApp();
   const [libroId, setLibroId] = useState<string>(() => libros[0]?.id ?? '');
   const [categoria, setCategoria] = useState<Categoria | 'nueva' | null>(null);
@@ -32,7 +32,11 @@ export function Libros({ alVolver }: { alVolver: () => void }) {
 
   return (
     <div>
-      <Subencabezado titulo="Libros y categorías" alVolver={alVolver} />
+      <Subencabezado
+        titulo="Libros y categorías"
+        alVolver={alVolver}
+        accion={esDueno ? <Boton className="min-h-9 px-3" onClick={alNuevaCuenta}><Icono nombre="plus" size={16} /> Nueva cuenta</Boton> : undefined}
+      />
       <ChipsLibro valor={libroId} alCambiar={(id) => id && setLibroId(id)} conTodos={false} className="mb-4" />
 
       {l && (

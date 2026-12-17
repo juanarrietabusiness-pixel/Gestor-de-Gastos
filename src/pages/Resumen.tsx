@@ -109,9 +109,10 @@ function VistaMes({ alIr, cierreAbierto, alCerrarCierre }: {
   }
 
   return (
-    <>
+    <div className="lg:grid lg:grid-cols-12 lg:gap-6 lg:items-start">
+      <div className="lg:col-span-7">
       {/* Totales */}
-      <Tarjeta className="mb-4">
+      <Tarjeta className="mb-4 lg:mb-6">
         <div className="flex items-start justify-between gap-3">
           <div>
             <p className="t-nota font-medium txt-2">Ganancia</p>
@@ -137,8 +138,8 @@ function VistaMes({ alIr, cierreAbierto, alCerrarCierre }: {
 
       {/* Por libro */}
       {!libroActivo && d.filas.length > 1 && (
-        <Seccion titulo="Por libro">
-          <div className="space-y-2">
+        <Seccion titulo="Por cuenta">
+          <div className="space-y-2 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-3">
             {d.filas.map((f) => {
               const l = libro(f.libroId);
               const ant = d.anterior.find((x) => x.libroId === f.libroId);
@@ -164,6 +165,9 @@ function VistaMes({ alIr, cierreAbierto, alCerrarCierre }: {
         </Seccion>
       )}
 
+      </div>
+
+      <div className="lg:col-span-5">
       {/* A dónde va cada dólar */}
       <Seccion titulo="A dónde va cada dólar">
         <Tarjeta className="p-4">
@@ -268,8 +272,10 @@ function VistaMes({ alIr, cierreAbierto, alCerrarCierre }: {
         </Boton>
       </div>
 
+      </div>
+
       <HojaCierre abierta={cerrando || (cierreAbierto && esDueno && !d.cerrado)} d={d} alCerrar={() => { setCerrando(false); alCerrarCierre(); }} />
-    </>
+    </div>
   );
 }
 
@@ -440,7 +446,7 @@ function VistaAnio() {
     <>
       {selector}
       <Tarjeta className="mb-4">
-        <p className="t-nota font-medium txt-2">{libroActivo ? libro(libroActivo)?.nombre : 'Todos los libros'} · {anio}</p>
+        <p className="t-nota font-medium txt-2">{libroActivo ? libro(libroActivo)?.nombre : 'Todas las cuentas'} · {anio}</p>
         <p className={cn('t-cifra font-bold tabular tracking-tight', ingresos - gastos < 0 ? 'text-red-500' : 'txt')}>{dinero(ingresos - gastos)}</p>
         <p className="t-fila txt-2">
           Entró <Dinero c={ingresos} className="font-semibold text-marca-600 dark:text-marca-500" /> · salió <Dinero c={gastos} className="font-semibold txt" />

@@ -94,7 +94,7 @@ export function ChipsLibro({ valor, alCambiar, conTodos = true, className }: {
   const { libros } = useApp();
   if (libros.length <= 1 && conTodos) return null;
   return (
-    <div className={cn('flex gap-2 overflow-x-auto sin-barra -mx-4 px-4 py-0.5', className)}>
+    <div className={cn('flex gap-2 overflow-x-auto sin-barra -mx-4 px-4 py-0.5 lg:flex-wrap lg:mx-0 lg:px-0', className)}>
       {conTodos && (
         <Chip activo={valor === null} onClick={() => alCambiar(null)}>Todos</Chip>
       )}

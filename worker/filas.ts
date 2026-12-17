@@ -14,7 +14,7 @@ const b = (v: unknown): boolean => Number(v ?? 0) === 1;
 export const aLibro = (f: Fila): Libro => ({
   id: s(f.id),
   nombre: s(f.nombre),
-  tipo: s(f.tipo) === 'hogar' ? 'hogar' : 'negocio',
+  tipo: s(f.tipo) === 'hogar' || s(f.tipo) === 'ahorro' ? (s(f.tipo) as 'hogar' | 'ahorro') : 'negocio',
   color: s(f.color),
   icono: s(f.icono),
   diezmoBase: (sN(f.diezmo_base) as Libro['diezmoBase']) ?? null,

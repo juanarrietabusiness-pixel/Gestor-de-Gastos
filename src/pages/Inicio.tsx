@@ -16,7 +16,7 @@ import { useApp, useDatos } from '../store/app.tsx';
 import {
   Cargando, ChipsLibro, Dinero, ErrorCarga, FilaMovimiento, PuntoLibro, Seccion, Segmentado, SelectorMes, Variacion, dinero,
 } from '../components/comunes.tsx';
-import { Boton, Campo, Hoja, Icono, Tarjeta } from '../components/ui/base.tsx';
+import { Barra, Boton, Campo, Ficha, Hoja, Icono, Tarjeta } from '../components/ui/base.tsx';
 import { HojaSaldo } from '../components/HojaSaldo.tsx';
 import { cn, mayusculaInicial, vibrar } from '../lib/utils.ts';
 
@@ -33,33 +33,44 @@ interface DatosInicio {
   ajustes: AjusteSaldo[];
 }
 
-export function Inicio({ alEditar, alIr }: {
+export function Inicio({ alEditar, alIr, alNuevaCuenta }: {
   alEditar: (m: Movimiento) => void;
   alIr: (destino: 'movimientos' | 'resumen' | 'cierre' | 'pagos') => void;
+  alNuevaCuenta: () => void;
 }) {
   const { periodo, libroActivo, setLibroActivo, libro, base } = useApp();
   const { datos, error, cargando } = useDatos<DatosInicio>(`/api/inicio?periodo=${periodo}`);
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-2">
-        <p className="t-fila txt-2">Hola, {base?.yo.nombre}</p>
+      <div className="flex items-center justify-between mb-2 lg:mb-3">
+        <p className="t-fila txt-2 lg:hidden">Hola, {base?.yo.nombre}</p>
+        <div className="hidden lg:block">
+          <h1 className="text-[1.75rem] leading-9 font-bold txt tracking-tight">Hola, {base?.yo.nombre}</h1>
+          <p className="t-fila txt-3">Así van tus cuentas este mes.</p>
+        </div>
         <SelectorMes />
       </div>
-      <ChipsLibro valor={libroActivo} alCambiar={setLibroActivo} className="mb-4" />
+      <ChipsLibro valor={libroActivo} alCambiar={setLibroActivo} className="mb-4 lg:mb-6" />
 
       {error && <ErrorCarga texto={error} />}
       {cargando && !error && <Cargando />}
-      {datos && <Contenido d={datos} libroActivo={libroActivo} alEditar={alEditar} alIr={alIr} nombreLibro={(id) => libro(id)?.nombre ?? ''} />}
+      {datos && (
+        <Contenido
+          d={datos} libroActivo={libroActivo} alEditar={alEditar} alIr={alIr} alNuevaCuenta={alNuevaCuenta}
+          nombreLibro={(id) => libro(id)?.nombre ?? ''}
+        />
+      )}
     </div>
   );
 }
 
-function Contenido({ d, libroActivo, alEditar, alIr, nombreLibro }: {
+function Contenido({ d, libroActivo, alEditar, alIr, alNuevaCuenta, nombreLibro }: {
   d: DatosInicio;
   libroActivo: string | null;
   alEditar: (m: Movimiento) => void;
   alIr: (destino: 'movimientos' | 'resumen' | 'cierre' | 'pagos') => void;
+  alNuevaCuenta: () => void;
   nombreLibro: (id: string) => string;
 }) {
   const { libro, setLibroActivo, esDueno } = useApp();
@@ -92,10 +103,22 @@ function Contenido({ d, libroActivo, alEditar, alIr, nombreLibro }: {
         </div>
       )}
 
-      {/* Lo del mes */}
-      <Tarjeta className="mb-4">
+      {/* Computadora: las cifras del mes en una fila, y una tarjeta por cuenta */}
+      <PanelEscritorio
+        ganancia={ganancia} gananciaAnt={gananciaAnt} ingresos={ingresos} gastos={gastos} plan={plan}
+        capital={conCapital.length > 0 ? capital : null} estimado={estimado} cuentas={conCapital.length}
+        titulo={libroActivo ? nombreLibro(libroActivo) : null}
+        ahorro={!!libroActivo && libro(libroActivo)?.tipo === 'ahorro'}
+        alAjustar={puedeAjustar ? () => setAjustando(true) : null}
+      />
+      {!libroActivo && (
+        <Cuentas filas={d.filas} alNuevaCuenta={alNuevaCuenta} />
+      )}
+
+      {/* Lo del mes (celular) */}
+      <Tarjeta className="mb-4 lg:hidden">
         <p className="t-nota font-medium txt-2">
-          {libroActivo ? `Ganancia de ${nombreLibro(libroActivo)}` : 'Ganancia del mes, todos los libros'}
+          {libroActivo ? `Ganancia de ${nombreLibro(libroActivo)}` : 'Ganancia del mes, todas las cuentas'}
         </p>
         <p className={cn('t-cifra font-bold tabular tracking-tight mt-0.5', ganancia < 0 ? 'text-red-500' : 'txt')}>
           {dinero(ganancia)}
@@ -118,7 +141,7 @@ function Contenido({ d, libroActivo, alEditar, alIr, nombreLibro }: {
             <Icono nombre="landmark" size={15} className="txt-3" />
             {conCapital.length > 0 ? (
               <>
-                En el banco: <Dinero c={capital} className="font-semibold txt" />
+                {!libroActivo && d.filas.length > 1 ? 'Patrimonio' : 'En el banco'}: <Dinero c={capital} className="font-semibold txt" />
                 {estimado && <span className="t-nota txt-3">(estimado)</span>}
               </>
             ) : (
@@ -141,6 +164,8 @@ function Contenido({ d, libroActivo, alEditar, alIr, nombreLibro }: {
           <div className="mt-4 pt-3 borde border-t space-y-1">
             {d.filas.map((f) => {
               const l = libro(f.libroId);
+              // Una cuenta de ahorro se mira por lo guardado, no por la ganancia del mes.
+              const ahorrado = l?.tipo === 'ahorro' && f.capital !== null ? f.capital : null;
               return (
                 <button
                   key={f.libroId}
@@ -149,11 +174,25 @@ function Contenido({ d, libroActivo, alEditar, alIr, nombreLibro }: {
                 >
                   <PuntoLibro libro={l} size={10} />
                   <span className="t-fila txt flex-1 text-left">{l?.nombre}</span>
-                  <span className="t-nota txt-3 tabular">+{dinero(f.ingresos)} −{dinero(f.gastos)}</span>
-                  <Dinero c={f.ganancia} className={cn('t-fila font-semibold w-20 text-right', f.ganancia < 0 ? 'text-red-500' : 'txt')} />
+                  {ahorrado !== null ? (
+                    <>
+                      <span className="t-nota txt-3">ahorrado</span>
+                      <Dinero c={ahorrado} className="t-fila font-semibold w-20 text-right txt" />
+                    </>
+                  ) : (
+                    <>
+                      <span className="t-nota txt-3 tabular">+{dinero(f.ingresos)} −{dinero(f.gastos)}</span>
+                      <Dinero c={f.ganancia} className={cn('t-fila font-semibold w-20 text-right', f.ganancia < 0 ? 'text-red-500' : 'txt')} />
+                    </>
+                  )}
                 </button>
               );
             })}
+            {esDueno && (
+              <button onClick={alNuevaCuenta} className="w-full flex items-center gap-2.5 min-h-10 t-fila text-marca-600 dark:text-marca-500 font-medium active:opacity-60">
+                <Icono nombre="plus" size={14} /> Nueva cuenta
+              </button>
+            )}
           </div>
         )}
       </Tarjeta>
@@ -185,9 +224,11 @@ function Contenido({ d, libroActivo, alEditar, alIr, nombreLibro }: {
 
       <Repetidos repetidos={delLibro(d.repetidos)} />
 
-      <Quincena d={d} pagos={delLibro(d.pagos)} atrasados={delLibro(d.atrasados)} alIr={alIr} />
+      <div className="lg:grid lg:grid-cols-12 lg:gap-6 lg:items-start">
+      <Quincena d={d} pagos={delLibro(d.pagos)} atrasados={delLibro(d.atrasados)} alIr={alIr} className="lg:col-span-7" />
 
       <Seccion
+        className="lg:col-span-5"
         titulo="Lo último"
         accion={<button onClick={() => alIr('movimientos')} className="t-fila font-medium text-marca-600 dark:text-marca-500">Ver todo</button>}
       >
@@ -201,7 +242,132 @@ function Contenido({ d, libroActivo, alEditar, alIr, nombreLibro }: {
           )}
         </Tarjeta>
       </Seccion>
+      </div>
     </>
+  );
+}
+
+// --- Computadora: cifras del mes y cuentas ---------------------------------------
+
+const TIPO_CUENTA = { negocio: 'Negocio', hogar: 'Casa', ahorro: 'Ahorro' } as const;
+
+function PanelEscritorio({ ganancia, gananciaAnt, ingresos, gastos, plan, capital, estimado, cuentas, titulo, ahorro, alAjustar }: {
+  ganancia: number; gananciaAnt: number; ingresos: number; gastos: number; plan: { i: number; g: number };
+  capital: number | null; estimado: boolean; cuentas: number; titulo: string | null; ahorro: boolean; alAjustar: (() => void) | null;
+}) {
+  return (
+    <div className="hidden lg:grid grid-cols-4 gap-4 mb-6">
+      {/* Patrimonio: lo más importante, en el color de la app */}
+      <div className="rounded-3xl p-5 bg-marca-600 text-white shadow-[var(--shadow-tarjeta)] relative overflow-hidden">
+        <div className="absolute -right-12 -top-14 w-36 h-36 rounded-full bg-white/10" aria-hidden />
+        <p className="t-nota font-medium text-white/80 flex items-center gap-1.5">
+          <Icono nombre="landmark" size={14} /> {titulo ? `${ahorro ? 'Ahorrado' : 'En el banco'} · ${titulo}` : 'Patrimonio'}
+        </p>
+        <p className="text-[2rem] leading-10 font-bold tabular tracking-tight mt-1">{capital !== null ? dinero(capital) : '—'}</p>
+        <div className="flex items-center gap-2 mt-1 min-h-8">
+          <p className="t-nota text-white/80 flex-1">
+            {capital === null ? 'Anota cuánto hay en el banco' : `${titulo ? '' : `${cuentas} cuenta${cuentas === 1 ? '' : 's'}`}${estimado ? `${titulo ? '' : ' · '}estimado` : ''}`}
+          </p>
+          {alAjustar && (
+            <button onClick={alAjustar} className="t-nota font-semibold rounded-full bg-white/20 hover:bg-white/30 px-3 min-h-8">
+              Ajustar
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="rounded-3xl p-5 superficie borde border shadow-[var(--shadow-tarjeta)]">
+        <p className="t-nota font-medium txt-2 flex items-center gap-1.5"><Icono nombre="trending-up" size={14} /> {ahorro ? 'Este mes' : 'Ganancia del mes'}</p>
+        <p className={cn('text-[2rem] leading-10 font-bold tabular tracking-tight mt-1', ganancia < 0 ? 'text-red-500' : 'txt')}>{dinero(ganancia)}</p>
+        <div className="mt-1 min-h-8 flex items-center"><Variacion actual={ganancia} anterior={gananciaAnt} /></div>
+      </div>
+      <CifraBarra titulo="Entró" icono="arrow-down-left" valor={ingresos} meta={plan.i} palabra="esperado" color="#10b981" tono="marca" />
+      <CifraBarra titulo="Salió" icono="arrow-up-right" valor={gastos} meta={plan.g} palabra="planeado" color="#64748b" />
+    </div>
+  );
+}
+
+function CifraBarra({ titulo, icono, valor, meta, palabra, color, tono }: {
+  titulo: string; icono: string; valor: number; meta: number; palabra: string; color: string; tono?: 'marca';
+}) {
+  return (
+    <div className="rounded-3xl p-5 superficie borde border shadow-[var(--shadow-tarjeta)]">
+      <p className="t-nota font-medium txt-2 flex items-center gap-1.5"><Icono nombre={icono} size={14} /> {titulo}</p>
+      <p className={cn('text-[2rem] leading-10 font-bold tabular tracking-tight mt-1', tono === 'marca' ? 'text-marca-600 dark:text-marca-500' : 'txt')}>
+        {dinero(valor)}
+      </p>
+      {meta > 0 ? (
+        <div className="mt-2">
+          <Barra ratio={valor / meta} color={color} />
+          <p className="t-nota txt-3 mt-1.5 tabular">{Math.round((valor / meta) * 100)} % de {dinero(meta)} {palabra}</p>
+        </div>
+      ) : <div className="min-h-8" />}
+    </div>
+  );
+}
+
+function Cuentas({ filas, alNuevaCuenta }: { filas: FilaResumen[]; alNuevaCuenta: () => void }) {
+  const { libro, setLibroActivo, esDueno } = useApp();
+  const visibles = filas.filter((f) => libro(f.libroId) && !libro(f.libroId)!.archivado);
+  const patrimonio = visibles.reduce((s, f) => s + Math.max(f.capital ?? 0, 0), 0);
+  return (
+    <section className="hidden lg:block mb-6">
+      <div className="flex items-center justify-between mb-3 px-1 gap-4">
+        <div className="flex items-baseline gap-3 min-w-0">
+          <h2 className="t-seccion font-semibold txt">Tus cuentas</h2>
+          <p className="t-nota txt-3 truncate">Toca una para verla sola</p>
+        </div>
+        {esDueno && (
+          <button
+            onClick={alNuevaCuenta}
+            className="shrink-0 flex items-center gap-1.5 rounded-full px-4 py-2 t-nota font-semibold text-marca-600 dark:text-marca-500 bg-marca-500/15 hover:bg-marca-500/25 transition-colors"
+          >
+            <Icono nombre="plus" size={16} /> Nueva cuenta
+          </button>
+        )}
+      </div>
+      <div className="grid grid-cols-3 xl:grid-cols-4 gap-4">
+        {visibles.map((f) => {
+          const l = libro(f.libroId)!;
+          const ahorro = l.tipo === 'ahorro';
+          return (
+            <button
+              key={f.libroId}
+              onClick={() => setLibroActivo(f.libroId)}
+              className="flex flex-col text-left rounded-3xl p-5 superficie borde border shadow-[var(--shadow-tarjeta)] hover:-translate-y-0.5 hover:shadow-lg transition-all duration-150"
+            >
+              <div className="flex items-center gap-3">
+                <Ficha color={l.color} icono={l.icono} size={40} />
+                <div className="min-w-0">
+                  <p className="t-fila font-semibold txt truncate">{l.nombre}</p>
+                  <p className="t-nota txt-3">{TIPO_CUENTA[l.tipo]}</p>
+                </div>
+              </div>
+              <p className="t-nota txt-3 mt-4">{ahorro ? 'Ahorrado' : 'En el banco'}{f.capitalEstimado ? ' (estimado)' : ''}</p>
+              <p className="text-2xl font-bold tabular tracking-tight txt">{f.capital !== null ? dinero(f.capital) : '—'}</p>
+              {f.capital !== null && f.capital < 0 ? (
+                <p className="t-nota text-red-500 mt-2">Va en negativo este mes</p>
+              ) : patrimonio > 0 && f.capital !== null ? (
+                <div className="mt-2">
+                  <Barra ratio={Math.max(f.capital, 0) / patrimonio} color={l.color} fina />
+                  <p className="t-nota txt-3 mt-1 tabular">{Math.round((Math.max(f.capital, 0) / patrimonio) * 100)} % del patrimonio</p>
+                </div>
+              ) : (
+                <p className="t-nota txt-3 mt-2">Sin saldo anotado</p>
+              )}
+              <div className="flex-1 min-h-4" />
+              <div className="pt-3 borde border-t flex items-center justify-between t-nota">
+                <span className="txt-3">{ahorro ? 'Este mes' : 'Ganancia del mes'}</span>
+                <span className={cn('font-semibold tabular', f.ganancia < 0 ? 'text-red-500' : 'txt')}>{dinero(f.ganancia, true)}</span>
+              </div>
+              <div className="mt-1 flex items-center gap-3 t-nota txt-3 tabular">
+                <span className="flex items-center gap-0.5"><Icono nombre="arrow-down-left" size={12} /> {dinero(f.ingresos)}</span>
+                <span className="flex items-center gap-0.5"><Icono nombre="arrow-up-right" size={12} /> {dinero(f.gastos)}</span>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+    </section>
   );
 }
 
@@ -209,9 +375,10 @@ function Contenido({ d, libroActivo, alEditar, alIr, nombreLibro }: {
 
 const quincenaDelPago = (p: Pago): 1 | 2 => (p.quincena === 1 || p.quincena === 2 ? p.quincena : quincenaDe(p.fecha));
 
-function Quincena({ d, pagos, atrasados, alIr }: {
+function Quincena({ d, pagos, atrasados, alIr, className }: {
   d: DatosInicio; pagos: Pago[]; atrasados: Pago[];
   alIr: (destino: 'movimientos' | 'resumen' | 'cierre' | 'pagos') => void;
+  className?: string;
 }) {
   const esMesActual = d.periodo === periodoDe(hoyPanama());
   const [q, setQ] = useState<1 | 2>(() => (esMesActual ? quincenaDe(hoyPanama()) : 1));
@@ -225,6 +392,7 @@ function Quincena({ d, pagos, atrasados, alIr }: {
 
   return (
     <Seccion
+      className={className}
       titulo={esMesActual ? 'Esta quincena' : 'Quincenas'}
       accion={<button onClick={() => alIr('pagos')} className="t-fila font-medium text-marca-600 dark:text-marca-500">Pagos fijos</button>}
     >

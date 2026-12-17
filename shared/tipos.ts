@@ -31,10 +31,14 @@ export interface Persona {
   libros: string[];
 }
 
+/** negocio y hogar llevan ingresos y gastos; ahorro es una cuenta donde se guarda plata. */
+export type TipoLibro = 'negocio' | 'hogar' | 'ahorro';
+export const TIPOS_LIBRO: TipoLibro[] = ['negocio', 'hogar', 'ahorro'];
+
 export interface Libro {
   id: string;
   nombre: string;
-  tipo: 'negocio' | 'hogar';
+  tipo: TipoLibro;
   color: string;
   icono: string;
   diezmoBase: BaseDiezmo;

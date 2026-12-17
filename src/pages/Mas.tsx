@@ -51,6 +51,7 @@ export function Mas({ alAbrir }: { alAbrir: (s: Seccion) => void }) {
   return (
     <div>
       <Encabezado titulo="Más" />
+      <div className="lg:grid lg:grid-cols-3 lg:gap-6 lg:items-start">
       {GRUPOS.map((g) => (
         <section key={g.titulo} className="mb-5">
           <h2 className="t-nota font-semibold uppercase tracking-wide txt-3 px-1 mb-1.5">{g.titulo}</h2>
@@ -76,6 +77,7 @@ export function Mas({ alAbrir }: { alAbrir: (s: Seccion) => void }) {
           </Tarjeta>
         </section>
       ))}
+      </div>
       <p className="t-nota txt-3 text-center">{base?.hogar.nombre} · {base?.yo.nombre}{esDueno ? ' (dueño)' : ''}</p>
     </div>
   );

@@ -45,6 +45,9 @@ export function Movimientos({ alEditar }: { alEditar: (m: Movimiento) => void })
     <div>
       <Encabezado titulo="Movimientos" accion={!busqueda ? <SelectorMes /> : undefined} />
 
+      {/* En computadora: filtros y totales a la izquierda (fijos), la lista a la derecha */}
+      <div className="lg:grid lg:grid-cols-12 lg:gap-8 lg:items-start">
+      <div className="lg:col-span-4 lg:sticky lg:top-8">
       <label className="flex items-center gap-2 superficie-2 borde border rounded-2xl px-3.5 min-h-11 mb-3">
         <Icono nombre="search" size={17} className="txt-3" />
         <input
@@ -65,12 +68,30 @@ export function Movimientos({ alEditar }: { alEditar: (m: Movimiento) => void })
       />
 
       {datos && datos.movimientos.length > 0 && (
-        <div className="flex gap-4 px-1 mb-3 t-fila">
+        <div className="flex gap-4 px-1 mb-3 t-fila lg:hidden">
           {tipo !== 'gasto' && <span className="txt-2">Entró <Dinero c={total('ingreso')} className="font-semibold text-marca-600 dark:text-marca-500" /></span>}
           {tipo !== 'ingreso' && <span className="txt-2">Salió <Dinero c={total('gasto')} className="font-semibold txt" /></span>}
           {busqueda && <span className="txt-3">{datos.movimientos.length} encontrados</span>}
         </div>
       )}
+      {datos && datos.movimientos.length > 0 && (
+        <div className="hidden lg:grid grid-cols-2 gap-3 mb-4">
+          <div className="rounded-2xl superficie borde border p-4">
+            <p className="t-nota txt-3 flex items-center gap-1"><Icono nombre="arrow-down-left" size={13} /> Entró</p>
+            <Dinero c={tipo === 'gasto' ? 0 : total('ingreso')} className="t-monto font-semibold text-marca-600 dark:text-marca-500" />
+          </div>
+          <div className="rounded-2xl superficie borde border p-4">
+            <p className="t-nota txt-3 flex items-center gap-1"><Icono nombre="arrow-up-right" size={13} /> Salió</p>
+            <Dinero c={tipo === 'ingreso' ? 0 : total('gasto')} className="t-monto font-semibold txt" />
+          </div>
+          <p className="col-span-2 t-nota txt-3 px-1">
+            {datos.movimientos.length} movimiento{datos.movimientos.length === 1 ? '' : 's'}{busqueda ? ' encontrados' : ''}
+          </p>
+        </div>
+      )}
+      </div>
+
+      <div className="lg:col-span-8">
 
       {error && <ErrorCarga texto={error} />}
       {cargando && !error && <Cargando />}
@@ -101,6 +122,8 @@ export function Movimientos({ alEditar }: { alEditar: (m: Movimiento) => void })
             </section>
           );
         })}
+      </div>
+      </div>
       </div>
     </div>
   );
